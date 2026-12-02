@@ -637,7 +637,8 @@ _POINT_PARAM_COLUMNS = ["point_type", "symbol_no", "height", "width", "spacing",
 
 
 def _read_point_params(
-    file_obj: BinaryIO, start: int, section_size: int
+    file_obj: BinaryIO, start: int, section_size: int,
+    text_pool: bytes | None = None,
 ) -> pd.DataFrame:
     """Decode the graphic-parameter area of point records.
 
@@ -684,12 +685,20 @@ def _read_point_params(
     arrangement) and 透明输出 offsets stay unpinned: their .wat values
     are constant zero in every sample, so no offset could be separated
     from the all-zero tail bytes.
+
+    Native annotation text is indexed independently of the attribute table.
+    Each 93-byte record stores a uint16 byte length at offset 1 and a uint16
+    offset into the section-1 text pool at offset 3. When ``text_pool`` is
+    supplied, the decoded value is exposed as ``annotation_text`` while the
+    original ``CHFCED`` attribute remains unchanged. Out-of-range indexes fail
+    closed because they cannot provide faithful native text.
     """
     file_obj.seek(start)
     buf = file_obj.read(section_size)
     count = max(0, len(buf) // _POINT_RECORD_SIZE - 1)
     if count == 0:
-        return pd.DataFrame(columns=_POINT_PARAM_COLUMNS)
+        return pd.DataFrame(columns=[
+            *_POINT_PARAM_COLUMNS, *(["annotation_text"] if text_pool is not None else [])])
 
     # Overlapping views of the kind-dependent fields: symbol_no (int16 @33)
     # overlaps the text height (float32 @33), so both are decoded for every
@@ -723,7 +732,7 @@ def _read_point_params(
     records = np.frombuffer(buf, dtype=dtype, offset=_POINT_RECORD_SIZE, count=count)
 
     is_symbol = records["point_type"] == POINT_TYPE_SYMBOL
-    return pd.DataFrame(
+    frame = pd.DataFrame(
         {
             "point_type": records["point_type"].astype(np.int64),
             "symbol_no": np.where(is_symbol, records["symbol_no"], 0).astype(np.int64),
@@ -740,6 +749,25 @@ def _read_point_params(
         },
         columns=_POINT_PARAM_COLUMNS,
     )
+    annotation_text = []
+    for index in range(1, count + 1):
+        record = buf[index * _POINT_RECORD_SIZE:(index + 1) * _POINT_RECORD_SIZE]
+        length = int.from_bytes(record[1:3], "little")
+        offset = int.from_bytes(record[3:5], "little")
+        if length == 0:
+            annotation_text.append("")
+            continue
+        if text_pool is None:
+            annotation_text.append("")
+            continue
+        if offset < 0 or length < 0 or offset + length > len(text_pool):
+            raise MapGISError(
+                f"invalid WT annotation text index at record {index - 1}: "
+                f"offset={offset}, length={length}, pool_bytes={len(text_pool)}")
+        annotation_text.append(_decode_gbk(text_pool[offset:offset + length]))
+    if text_pool is not None:
+        frame["annotation_text"] = annotation_text
+    return frame
 
 
 def _read_arc_index(
@@ -1470,7 +1498,8 @@ class Reader:
         if self.shapeType == "POINT":
             self.geom = _read_points(file_obj, geom_start, geom_size, scale)
             if self._read_point_params or self._read_graphic_params:
-                self.point_params = _read_point_params(file_obj, geom_start, geom_size)
+                self.point_params = _read_point_params(
+                    file_obj, geom_start, geom_size, self._raw_sections.get(1))
         elif self.shapeType == "LINE":
             self.geom = _read_lines(
                 file_obj, geom_start, geom_size, coord_start, coord_size, scale
@@ -1561,6 +1590,12 @@ class Reader:
                     "mismatch in the file)"
                 )
                 continue
+            if "annotation_text" in data.columns and "annotation_text" in params.columns:
+                # Writer may serialize the derived annotation_text attribute.
+                # Preserve that attribute and expose the independently decoded
+                # pool value under a collision-free name instead of duplicating
+                # columns or discarding either native information channel.
+                params = params.rename(columns={"annotation_text": "annotation_text_pool"})
             data = pd.concat(
                 [data.reset_index(drop=True), params.reset_index(drop=True)],
                 axis=1,
