@@ -189,23 +189,56 @@ class SubgraphLib:
     def __init__(self, path: str):
         self.data = Path(path).read_bytes()
         self.offsets: List[int] = []
+        self.invalid_offsets: List[Tuple[int, int]] = []
         if len(self.data) >= 4:
             first = self._u32(0)
             if 4 <= first <= len(self.data) and first % 4 == 0:
                 # 索引表项数 = 首记录偏移 / 4（首个 u32 = 索引区末尾 =
                 # 记录区起点；原探测法会把记录区内小值误吞为索引）。
-                # 部分复制可能留下指向 EOF 之外的尾部索引：在首个越界项
-                # 处诚实截断，不把异常泄漏给原生渲染管线。
+                # 保留每个索引的位置；非法项显式返回 unresolved，而不让后续
+                # 合法记录静默错位或把异常泄漏给原生渲染管线。
                 raw_offsets = np.frombuffer(
                     self.data, dtype="<u4", count=first // 4
                 ).tolist()
-                for offset in raw_offsets:
+                for index, offset in enumerate(raw_offsets):
                     if offset >= len(self.data):
-                        break
-                    self.offsets.append(int(offset))
-        # 末条索引记录的真实终点 = 未索引尾段链起点：头长走查定界
-        last = self._scan_record(self.offsets[-1]) if self.offsets else None
-        self._indexed_end = last[3] if last else len(self.data)
+                        self.invalid_offsets.append((index, int(offset)))
+                        self.offsets.append(-1)
+                    else:
+                        self.offsets.append(int(offset))
+        first_valid = next((offset for offset in self.offsets if offset >= 0), None)
+        if first_valid is not None:
+            first_type, first_n = self._u16(first_valid), self._u16(first_valid + 2)
+            if not (first_type == 19644 and first_n == 20):
+                if not (0 < first_type <= 255 and first_n >= 2 and first_n % 2 == 0):
+                    raise ValueError("Subgraph.lib first indexed record is invalid")
+                next_valid = next((offset for offset in self.offsets
+                                   if offset > first_valid), len(self.data))
+                header_len = next_valid - first_valid - first_n * 4
+                if header_len < 4 or header_len % 2 \
+                        or first_valid + header_len + first_n * 4 > len(self.data):
+                    raise ValueError("Subgraph.lib first indexed payload is invalid")
+        else:
+            self._indexed_end = len(self.data)
+            self._tail = self._walk_tail(self._indexed_end)
+            self._region = None
+            return
+        last_valid = max(offset for offset in self.offsets if offset >= 0)
+        last = self._scan_record(last_valid)
+        if last:
+            self._indexed_end = last[3]
+        else:
+            # 链式扫描依赖后继记录。合法的末条或单条记录也必须有独立的
+            # 结构边界，不能因后继不存在而把其载荷长度变成0。
+            last_type, last_n = self._u16(last_valid), self._u16(last_valid + 2)
+            header_len = len(self.data) - last_valid - last_n * 4
+            if (last_type == 19644 and last_n == 20) or (
+                    0 < last_type <= 255 and last_n >= 2 and last_n % 2 == 0
+                    and header_len >= 4 and header_len % 2 == 0
+                    and last_valid + header_len + last_n * 4 <= len(self.data)):
+                self._indexed_end = last_valid + header_len + last_n * 4
+            else:
+                self._indexed_end = last_valid
         # 未索引记录链：每条 (start, end)；符号号 = len(offsets) + j
         self._tail: List[Tuple[int, int]] = self._walk_tail(self._indexed_end)
         # 尾段区域（#1996 起）走查结果，惰性：首次访问深位符号时执行
@@ -419,8 +452,15 @@ class SubgraphLib:
         if no < 0:
             raise IndexError(no)
         if no < n_idx:
-            end = self.offsets[no + 1] if no + 1 < n_idx else self._indexed_end
-            return self.offsets[no], end
+            start = self.offsets[no]
+            if start < 0:
+                return 0, 0
+            end = self._indexed_end
+            for next_no in range(no + 1, n_idx):
+                if self.offsets[next_no] >= 0:
+                    end = self.offsets[next_no]
+                    break
+            return start, end
         j = no - n_idx
         if j < len(self._tail):
             return self._tail[j]
@@ -462,16 +502,20 @@ class SubgraphLib:
             return None
         total = e - o
         if total <= 8:
-            return Symbol(no=no, type=0, n=0, header_len=total, header_u16=[])
+            return None
         t = self._u16(o)
         n = self._u16(o + 2)
+        if t == 0 or n == 0:
+            return None
         hl = total - n * 4
-        if hl < 4:
+        if hl < 4 or hl % 2 or o + hl + n * 4 > len(self.data):
             return None
         header_u16 = [self._u16(o + j) for j in range(0, hl, 2)]
         # 载荷 = n×f32 的 (x,y) 点对（2026-10-15 优化：向量化，原逐点
         # struct 解包）；n 为奇数时末值丢弃，与原 range(n//2) 一致。
         arr = np.frombuffer(self.data, dtype="<f4", count=n, offset=o + hl)
+        if not np.isfinite(arr).all():
+            return None
         pts = list(zip(arr[0::2].tolist(), arr[1::2].tolist()))
         sym = Symbol(no=no, type=t, n=n, header_len=hl, header_u16=header_u16)
         counts = self._subpath_counts(header_u16, len(pts))

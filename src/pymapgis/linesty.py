@@ -246,7 +246,7 @@ def _tick_line_rhythm(
     ticks = []
     for k in range(n_ticks):
         base = 3 * repeats * k
-        ticks.append((f[base], abs(f[base + 1]), f[base + 2]))
+        ticks.append((f[base], f[base + 1], f[base + 2]))
     o = 3 * repeats * n_ticks
     lines = sorted([(f[o], f[o + 2]), (f[o + 4], f[o + 6]),
                     (f[o + 8], f[o + 10])])
@@ -446,7 +446,9 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
     # unit=1 元素 = 坐标列填充多边形（齿），unit∈{0,5} 元素 = 线起
     # 终点对；**基本单元等间距**——周期 = 相邻线起点差的最小正值
     # （38|1 实证：线起点 0/0.5 → 周期 0.5，此前误把记录末 x=0.875
-    # 当周期的教训）；单线记录（38|0/38|2）周期 = 线终点。
+    # 当周期的教训）；38|2 单线记录按线终点。2026-12-10 用户 MapGIS
+    # 复核进一步确认：38|0 的真实重复周期为 1.0，不能直接用其 0.659375
+    # 的线段终点代替周期；该裁定仅作用于 aux=0，不强制统一其他线型。
     if style.no == 38:
         if aux not in (0, 1, 2):
             return None
@@ -461,7 +463,7 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
         return {"kind": "tooth_dash",
                 "lines": lines,
                 "teeth": teeth,
-                "period_mm": _period_from_lines(lines)}
+                "period_mm": 1.0 if aux == 0 else _period_from_lines(lines)}
     # 线型 14（2026-10-19 用户目视定案）：14|0 = 双平行线 + 左段填充带
     # （unit=5 对 = 线起终点，水平 → lines(x0,x1,y)；unit=1 marker=5
     # = 双线间填充矩形闭合多边形；sub0 唯一，周期 1.0）
@@ -523,7 +525,7 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
             # 替换规则本族限定适用域）；载荷 = 三元组 (x,y,r) × 引用数
             n_ref = len([e for e in sl.elements
                          if e.unit >= UNIT_SYMBOL_MIN or e.is_dot])
-            if n_ref < 1 or len(f) < 3:
+            if n_ref < 1 or len(f) < 3 * n_ref:
                 return None
             dots = [(f[3 * i], f[3 * i + 1], f[3 * i + 2])
                     for i in range(n_ref)]
@@ -586,6 +588,8 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
             p = (f[40 + 2 * k], f[41 + 2 * k])
             if p not in pts:
                 pts.append(p)
+        if len(pts) < 8:
+            return None
         verticals = [(pts[2 * k][0], min(pts[2 * k][1], pts[2 * k + 1][1]),
                       max(pts[2 * k][1], pts[2 * k + 1][1]))
                      for k in range(4)]
@@ -604,6 +608,8 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
             return None
         lines, _ = _pairs_to_lines_verticals(
             list(zip(f[0::2], f[1::2])))
+        if not lines:
+            return None
         return {"kind": "raised_lines",
                 "lines": lines,
                 "dots": [],
@@ -1125,7 +1131,12 @@ class LinestyLib:
 
     def __init__(self, path: str):
         self.data = Path(path).read_bytes()
+        if len(self.data) < 6:
+            raise ValueError("LINESTY.lib is too short for the record count")
         self.count = _U32.unpack_from(self.data, 0)[0]
+        if 6 + 6 * self.count > len(self.data):
+            raise ValueError(
+                f"LINESTY.lib index is truncated: count={self.count}, bytes={len(self.data)}")
         # 索引项：(u32 记录偏移, u16 子线数)；偏移 0 = 空槽
         self.entries: List[Tuple[int, int]] = [
             struct.unpack_from("<IH", self.data, 6 + i * 6)
@@ -1158,13 +1169,18 @@ class LinestyLib:
         if off == 0:
             return None
         _, end = self.record_bounds(no)
+        if off < 0 or end < off or end > len(self.data):
+            return None
         style = LineStyle(no=no, n_subs=n_subs)
         # 子线指针表 = n_subs × 6B（索引 flag=子线数，8/8 验证）；
         # 非法指针置 truncated（2026-10-19 F2 审计：旧版静默 break，
         # 调用方无法区分"真空"与"损坏"——真库 859 条无触发，防御加固）
         for s in range(n_subs):
+            if off + s * 6 + 6 > end:
+                style.truncated = True
+                break
             ptr, ln = struct.unpack_from("<IH", self.data, off + s * 6)
-            if ptr <= 0 or ln <= 0 or ptr + ln > end:
+            if ptr < off or ptr <= 0 or ln <= 0 or ptr + ln > end:
                 style.truncated = True
                 break
             style.sublines.append(self._decode_subline(ptr, ln))

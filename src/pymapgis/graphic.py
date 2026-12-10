@@ -1490,7 +1490,31 @@ class GraphicRenderer:
             # Preserve positive offsets while also accounting for payload that
             # extends left of the repeat origin.
             extent = max(xs) - min(0.0, min(xs))
-            out["period_mm"] = max(periods + [extent])
+            full_baseline = (
+                len(out["polylines"]) == 1
+                and len(out["polylines"][0]) == 2
+                and all(
+                    math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-12)
+                    for actual, expected in zip(
+                        (*out["polylines"][0][0], *out["polylines"][0][1]),
+                        (0.0, 0.0, 1.0, 0.0),
+                    )
+                )
+                and bool(out["fills"])
+                and not out["dots"]
+                and not out["unknown_fills"]
+            )
+            if full_baseline:
+                # A coordinate-list motif whose only stroke covers the complete
+                # 0→1 envelope has a continuous baseline. Element offsets locate
+                # its f32 payload; they must not enlarge the repeat cycle and
+                # invent a baseline gap. The baseline's own span, not a fill
+                # extending beyond the cycle seam, determines the repeat period.
+                x0 = out["polylines"][0][0][0]
+                x1 = out["polylines"][0][1][0]
+                out["period_mm"] = abs(x1 - x0)
+            else:
+                out["period_mm"] = max(periods + [extent])
         else:
             out["period_mm"] = max(periods + [1.0])
         if out["period_mm"] <= 0:
@@ -1510,6 +1534,8 @@ class GraphicRenderer:
         style = self._line_style(number)
         result = None
         if style is not None and getattr(style, "sublines", None):
+            if getattr(style, "truncated", False):
+                return None
             if style.no in _RHYTHM_SUPPORTED_NOS:
                 # Adjudicated variants have already been verified against
                 # MapGIS output. Unsupported aux variants stay unresolved
@@ -1589,8 +1615,10 @@ class GraphicRenderer:
                 abs(component - 1.0) <= 1e-12 for component in color
             )
             style = self._line_style(linetype)
+            if style is not None and getattr(style, "truncated", False):
+                self._bump(report, "truncated_style")
             independent_aux = bool(aux) and not _aux_selects_subline(style, aux)
-            rhythm = self._rhythm(linetype, aux)
+            rhythm = self._rhythm(linetype, 0 if independent_aux else aux)
             aux_rhythm = self._rhythm(aux) if independent_aux else None
             main_pattern = False
             aux_pattern = False
@@ -2309,7 +2337,8 @@ class GraphicRenderer:
     def _draw_annotation(
         self, ax: Any, row: Any, point: Any, rgb: RGB, unit: float, report: Dict[str, Any]
     ) -> None:
-        raw = self._text(row.get("CHFCED", ""))
+        pooled = self._text(row.get("annotation_text", ""))
+        raw = pooled if pooled.strip() else self._text(row.get("CHFCED", ""))
         if not raw.strip():
             self._bump(report, "text_skipped")
             return

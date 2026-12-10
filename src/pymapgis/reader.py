@@ -690,8 +690,9 @@ def _read_point_params(
     Each 93-byte record stores a uint16 byte length at offset 1 and a uint16
     offset into the section-1 text pool at offset 3. When ``text_pool`` is
     supplied, the decoded value is exposed as ``annotation_text`` while the
-    original ``CHFCED`` attribute remains unchanged. Out-of-range indexes fail
-    closed because they cannot provide faithful native text.
+    original ``CHFCED`` attribute remains unchanged. Invalid indexes degrade only
+    the affected record to an empty annotation and are recorded in
+    ``frame.attrs['annotation_text_errors']`` instead of rejecting the whole file.
     """
     file_obj.seek(start)
     buf = file_obj.read(section_size)
@@ -750,8 +751,14 @@ def _read_point_params(
         columns=_POINT_PARAM_COLUMNS,
     )
     annotation_text = []
+    annotation_errors = []
     for index in range(1, count + 1):
         record = buf[index * _POINT_RECORD_SIZE:(index + 1) * _POINT_RECORD_SIZE]
+        if record[_POINT_TYPE_OFFSET] != POINT_TYPE_TEXT:
+            # Symbol records use these bytes for native graphics, not a text-pool
+            # index. Reserved bytes must not turn into spurious annotations.
+            annotation_text.append("")
+            continue
         length = int.from_bytes(record[1:3], "little")
         offset = int.from_bytes(record[3:5], "little")
         if length == 0:
@@ -761,12 +768,17 @@ def _read_point_params(
             annotation_text.append("")
             continue
         if offset < 0 or length < 0 or offset + length > len(text_pool):
-            raise MapGISError(
-                f"invalid WT annotation text index at record {index - 1}: "
-                f"offset={offset}, length={length}, pool_bytes={len(text_pool)}")
+            annotation_text.append("")
+            annotation_errors.append({
+                "record": index - 1, "offset": offset, "length": length,
+                "pool_bytes": len(text_pool), "reason": "invalid_annotation_text_index",
+            })
+            continue
         annotation_text.append(_decode_gbk(text_pool[offset:offset + length]))
     if text_pool is not None:
         frame["annotation_text"] = annotation_text
+        if annotation_errors:
+            frame.attrs["annotation_text_errors"] = annotation_errors
     return frame
 
 

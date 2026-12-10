@@ -75,7 +75,12 @@ class FillgrphLib:
 
     def __init__(self, path: str):
         self.data = Path(path).read_bytes()
+        if len(self.data) < 6:
+            raise ValueError("Fillgrph.lib is too short for the record count")
         self.count = _U32.unpack_from(self.data, 0)[0]
+        if 6 + 6 * self.count > len(self.data):
+            raise ValueError(
+                f"Fillgrph.lib index is truncated: count={self.count}, bytes={len(self.data)}")
         self.entries: List[Tuple[int, int]] = [
             struct.unpack_from("<IH", self.data, 6 + i * 6)
             for i in range(self.count)

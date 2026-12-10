@@ -1112,6 +1112,355 @@ def test_payload_period_includes_negative_extent():
     assert rhythm["period_mm"] == pytest.approx(5.0)
 
 
+def _filled_full_baseline_style():
+    """The LINESTY-595 coordinate-list motif with a full baseline and filled tooth."""
+    return LineStyle(
+        no=595,
+        n_subs=1,
+        sublines=[SubLine(
+            n=2,
+            length=86,
+            elements=[
+                LineElement(unit=1, marker=7, offset=0),
+                LineElement(unit=5, marker=2, offset=14),
+            ],
+            f32_zone=[
+                0.575, 0.0, 0.4997488856, -0.1897230446,
+                0.4997488856, -0.1897230446, 0.425, 0.0,
+                0.44921875, 0.0, 0.5517776608, 0.0, 0.575, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+            ],
+        )],
+    )
+
+
+def test_full_baseline_payload_does_not_invent_period_gap():
+    renderer = make_renderer(styles={595: _filled_full_baseline_style()})
+    rhythm = renderer._rhythm(595)
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["polylines"] == [[(0.0, 0.0), (1.0, 0.0)]]
+    assert len(rhythm["fills"]) == 1
+
+
+def test_full_baseline_period_does_not_depend_on_payload_point_count():
+    # Six points occupy 12 f32 values. The following baseline starts at offset
+    # 12, but its actual 0→1 geometry and repeat period must remain unchanged.
+    style = LineStyle(
+        no=595,
+        n_subs=1,
+        sublines=[SubLine(
+            n=2,
+            length=82,
+            elements=[
+                LineElement(unit=1, marker=6, offset=0),
+                LineElement(unit=5, marker=2, offset=12),
+            ],
+            f32_zone=[
+                0.575, 0.0, 0.4997488856, -0.1897230446,
+                0.425, 0.0, 0.44921875, 0.0,
+                0.5517776608, 0.0, 0.575, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+            ],
+        )],
+    )
+    rhythm = make_renderer(styles={595: style})._rhythm(595)
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["polylines"] == [[(0.0, 0.0), (1.0, 0.0)]]
+    assert len(rhythm["fills"]) == 1
+
+
+def test_full_baseline_fill_beyond_cycle_does_not_change_period():
+    from types import SimpleNamespace
+
+    style = SimpleNamespace(sublines=[SimpleNamespace(
+        is_solid=False, period_mm=1.4,
+        parameter_geometry=lambda: [
+            ("fill", [(0.4, 0.0), (0.5, -0.1), (1.2, 0.0), (0.4, 0.0)]),
+            ("segment", (0.0, 0.0, 1.0, 0.0)),
+        ],
+    )])
+    assert GraphicRenderer._payload_rhythm(style)["period_mm"] == pytest.approx(1.0)
+
+
+def test_full_baseline_rejects_dot_and_unknown_fill_gates():
+    from types import SimpleNamespace
+
+    base = [
+        ("fill", [(0.4, 0.0), (0.5, -0.1), (0.6, 0.0), (0.4, 0.0)]),
+        ("segment", (0.0, 0.0, 1.0, 0.0)),
+    ]
+    dotted = SimpleNamespace(sublines=[SimpleNamespace(
+        is_solid=False, period_mm=1.4,
+        parameter_geometry=lambda: [*base, ("dot", (0.5, 0.0, 0.05, True))],
+    )])
+    unknown = SimpleNamespace(sublines=[SimpleNamespace(
+        is_solid=False, period_mm=1.4,
+        parameter_geometry=lambda: [*base, ("dot", (0.5, 0.0, 0.05, None))],
+    )])
+    assert GraphicRenderer._payload_rhythm(dotted)["period_mm"] == pytest.approx(1.4)
+    assert GraphicRenderer._payload_rhythm(unknown)["period_mm"] == pytest.approx(1.4)
+
+
+def test_full_baseline_requires_exact_complete_baseline():
+    from types import SimpleNamespace
+
+    style = SimpleNamespace(sublines=[SimpleNamespace(
+        is_solid=False, period_mm=1.4,
+        parameter_geometry=lambda: [
+            ("fill", [(0.4, 0.0), (0.5, -0.1), (0.6, 0.0), (0.4, 0.0)]),
+            ("segment", (0.0, 0.0, 0.5, 0.0)),
+        ],
+    )])
+    assert GraphicRenderer._payload_rhythm(style)["period_mm"] == pytest.approx(1.4)
+
+
+def test_full_baseline_payload_stamps_a_continuous_line():
+    renderer = make_renderer(
+        styles={595: _filled_full_baseline_style()}, map_units_per_mm=1.0)
+    wl = gpd.GeoDataFrame(
+        {
+            "linetype": [595], "aux_linetype": [0], "color": [6],
+            "width": [0.25], "x_coef": [1.0], "y_coef": [1.0],
+        },
+        geometry=[LineString([(0, 0), (2, 0)])], crs="EPSG:32643",
+    )
+    fig, ax = _make_axes()
+    ax.set_xlim(-0.1, 2.1)
+    ax.set_ylim(-1, 1)
+    report = renderer.draw_layer(ax, wl)
+    assert report["pattern"] == 1
+    segments = ax.collections[0].get_segments()
+    assert len(segments) == 2
+    np.testing.assert_allclose(np.asarray(segments)[:, :, 0], [[0.0, 1.0], [1.0, 2.0]])
+    from matplotlib.collections import PolyCollection
+
+    polygons = [collection for collection in ax.collections
+                if isinstance(collection, PolyCollection)]
+    assert len(polygons) == 1
+    assert len(polygons[0].get_paths()) == 2
+    for path in polygons[0].get_paths():
+        assert np.min(path.vertices[:, 1]) < 0.0
+    fig.clear()
+
+
+def test_bundled_slib_595_keeps_baseline_continuous():
+    from pymapgis import testing
+
+    renderer = GraphicRenderer(GraphicLibraries.from_directory(testing.slib_path()))
+    rhythm = renderer._rhythm(595, 0)
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["polylines"] == [[(0.0, 0.0), (1.0, 0.0)]]
+    assert len(rhythm["fills"]) == 1
+
+
+def test_bundled_slib_38_aux0_uses_native_confirmed_unit_period():
+    from pymapgis import testing
+
+    renderer = GraphicRenderer(GraphicLibraries.from_directory(testing.slib_path()))
+    assert renderer._rhythm(38, 0)["period_mm"] == pytest.approx(1.0)
+    # The separate 38|1 multi-start rhythm is not overridden by the 38|0 ruling.
+    assert renderer._rhythm(38, 1)["period_mm"] == pytest.approx(0.5)
+
+
+def test_independent_aux_keeps_main_default_rhythm():
+    from pymapgis import testing
+
+    renderer = GraphicRenderer(GraphicLibraries.from_directory(testing.slib_path()))
+    wl = gpd.GeoDataFrame(
+        {
+            "linetype": [38], "aux_linetype": [4], "aux_flag": [0],
+            "color": [6], "aux_color": [6], "width": [0.25],
+            "x_coef": [1.0], "y_coef": [1.0],
+        },
+        geometry=[LineString([(0, 0), (2, 0)])], crs="EPSG:32643",
+    )
+    fig, ax = _make_axes()
+    ax.set_xlim(-0.1, 2.1)
+    ax.set_ylim(-1, 1)
+    report = renderer.draw_layer(ax, wl)
+    assert report["pattern"] == 1
+    assert report["aux_pattern"] == 1
+    assert "fallback" not in report
+    fig.clear()
+
+
+def test_tick_rhythm_preserves_signed_y_offsets():
+    from pymapgis import testing
+    from pymapgis.linesty import _tick_line_rhythm
+
+    libraries = GraphicLibraries.from_directory(testing.slib_path())
+    values = libraries.linesty.decode(3).sublines[5].f32_zone
+    _, ticks = _tick_line_rhythm(values, 1.0, 3, 4)
+    original = [values[base + 1] for base in (0, 12, 24)]
+    assert sorted(tick[1] for tick in ticks) == sorted(original)
+    assert any(value < 0 for value in original)
+
+
+def test_rhythm_payload_guards_reject_short_or_empty_records():
+    vertical_only = LineStyle(
+        no=48, n_subs=1,
+        sublines=[SubLine(n=1, length=30,
+                          elements=[LineElement(unit=0, marker=6, offset=0)],
+                          f32_zone=[0.0, 0.0, 0.0, 1.0] * 3)],
+    )
+    duplicate_points = LineStyle(
+        no=153, n_subs=1,
+        sublines=[SubLine(n=1, length=118,
+                          elements=[LineElement(unit=0, marker=1, offset=0)],
+                          f32_zone=[0.0] * 64)],
+    )
+    short_refs = LineStyle(
+        no=16, n_subs=1,
+        sublines=[SubLine(n=2, length=32,
+                          elements=[LineElement(unit=258, marker=2, offset=0),
+                                    LineElement(unit=259, marker=2, offset=3)],
+                          f32_zone=[0.5, 0.0, 0.044, 0.5, 0.0])],
+    )
+    renderer = make_renderer(styles={48: vertical_only, 153: duplicate_points, 16: short_refs})
+    assert renderer._rhythm(48) is None
+    assert renderer._rhythm(153) is None
+    assert renderer._rhythm(16) is None
+
+
+def test_library_index_and_record_boundaries_fail_cleanly(tmp_path):
+    import struct
+
+    from pymapgis.fillgrph import FillgrphLib
+    from pymapgis.linesty import LinestyLib
+
+    short = tmp_path / "short.lib"
+    short.write_bytes(struct.pack("<I", 1))
+    with pytest.raises(ValueError, match="too short|truncated"):
+        LinestyLib(str(short))
+    with pytest.raises(ValueError, match="too short|truncated"):
+        FillgrphLib(str(short))
+
+    invalid = tmp_path / "invalid.lib"
+    invalid.write_bytes(struct.pack("<I", 1) + struct.pack("<IH", 0xFFFFFFFF, 1) + b"\0" * 6)
+    assert LinestyLib(str(invalid)).decode(1) is None
+
+
+def test_truncated_style_is_reported_instead_of_rendered_partially():
+    style = LineStyle(
+        no=1, n_subs=2, truncated=True,
+        sublines=[SubLine(n=1, length=24, f32_zone=[0.0, 0.0, 1.0, 0.0])],
+    )
+    renderer = make_renderer(styles={1: style})
+    wl = gpd.GeoDataFrame(
+        {"linetype": [1], "aux_linetype": [0], "color": [1], "width": [0.1],
+         "x_coef": [1.0], "y_coef": [1.0]},
+        geometry=[LineString([(0, 0), (1, 0)])], crs="EPSG:32643",
+    )
+    fig, ax = _make_axes()
+    report = renderer.draw_layer(ax, wl)
+    assert report["truncated_style"] == 1
+    assert report["fallback"] == 1
+    fig.clear()
+
+
+def test_subgraph_empty_and_wrong_library_fail_closed():
+    from pymapgis import testing
+    from pymapgis.slib import SubgraphLib
+
+    root = testing.slib_path()
+    assert SubgraphLib(root / "Subgraph.lib").decode(244) is None
+    with pytest.raises(ValueError, match="invalid"):
+        SubgraphLib(root / "LINESTY.lib")
+
+
+def test_subgraph_corrupt_index_preserves_later_records(tmp_path):
+    import struct
+
+    from pymapgis import testing
+    from pymapgis.slib import SubgraphLib
+
+    data = bytearray((testing.slib_path() / "Subgraph.lib").read_bytes())
+    start = 4 + 102 * 4
+    data[start:start + 4] = struct.pack("<I", 0xFFFFFFFF)
+    path = tmp_path / "Subgraph.lib"
+    path.write_bytes(data)
+    library = SubgraphLib(str(path))
+    assert library.invalid_offsets == [(103, 0xFFFFFFFF)]
+    assert library.decode(103) is None
+    assert library.decode(104) is not None
+
+
+def test_annotation_text_pool_is_preferred_over_chfced_category():
+    renderer = make_renderer()
+    wt = gpd.GeoDataFrame(
+        {
+            "point_type": [0], "CHFCEC": ["注记"], "CHFCED": ["category"],
+            "annotation_text": ["actual dip 65"], "height": [2.0], "width": [2.0],
+            "spacing": [0.0], "angle": [0.0], "color": [1],
+        },
+        geometry=[Point(0, 0)], crs="EPSG:32643",
+    )
+    fig, ax = _make_axes()
+    renderer.draw_layer(ax, wt)
+    labels = [text.get_text() for text in ax.texts]
+    assert "actualdip65" in "".join(labels)
+    assert "category" not in labels
+    fig.clear()
+
+
+def test_wt_symbol_reserved_bytes_and_invalid_text_index_degrade_per_record():
+    import io
+
+    from pymapgis.reader import _read_point_params
+
+    def record(point_type, length, offset):
+        data = bytearray(93)
+        data[31] = point_type
+        data[1:3] = length.to_bytes(2, "little")
+        data[3:5] = offset.to_bytes(2, "little")
+        return bytes(data)
+
+    buffer = (record(0, 0, 0) + record(1, 100, 60000)
+              + record(0, 100, 60000) + record(0, 3, 0))
+    frame = _read_point_params(io.BytesIO(buffer), 0, len(buffer), b"abc")
+    assert frame["annotation_text"].tolist() == ["", "", "abc"]
+    assert frame.attrs["annotation_text_errors"] == [
+        {"record": 1, "offset": 60000, "length": 100,
+         "pool_bytes": 3, "reason": "invalid_annotation_text_index"}
+    ]
+
+
+def test_writer_excludes_derived_annotation_text_columns():
+    from pymapgis import Writer
+
+    wt = gpd.GeoDataFrame(
+        {
+            "point_type": [0], "CHFCED": ["category"],
+            "annotation_text": ["actual dip 65"],
+            "annotation_text_pool": ["actual dip 65"],
+        },
+        geometry=[Point(0, 0)], crs="EPSG:32643",
+    )
+    writer = Writer(wt)
+    assert "annotation_text" in writer._attr.columns
+    assert "annotation_text_pool" not in writer._attr.columns
+    assert "CHFCED" in writer._attr.columns
+
+
+def test_passthrough_coordinate_comparison_allows_ulp_not_real_edits():
+    from pymapgis import Writer
+
+    _float_sequences_close = Writer._float_sequences_close
+    _polygon_geometries_close = Writer._polygon_geometries_close
+
+    a = 1.0
+    b = np.nextafter(a, 1.0000000000000002)
+    assert _float_sequences_close([(a, 2.0)], [(b, 2.0)])
+    assert _float_sequences_close([[(a, 2.0)]], [[(b, 2.0)]])
+    assert not _float_sequences_close([(a, 2.0)], [(a + 1e-6, 2.0)])
+
+    polygon_a = Polygon([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)])
+    polygon_b = Polygon([(0, 0), (b, 0), (1, 1), (0, 1), (0, 0)])
+    assert _polygon_geometries_close([polygon_a], [polygon_b])
+    polygon_c = Polygon([(0, 0), (1.000001, 0), (1, 1), (0, 1), (0, 0)])
+    assert not _polygon_geometries_close([polygon_a], [polygon_c])
+
+
 def test_zero_width_and_coefficients_are_not_replaced(monkeypatch):
     solid = LineStyle(
         no=1,
