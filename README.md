@@ -807,8 +807,7 @@ the current reference, the current reference and executable regressions take pre
 
 ## Release notes
 
-This source tree is preparing **2.8.0**; the latest published release remains
-**2.7.3** until the new artifacts are uploaded. See the
+The current published release is **2.8.0**. See the
 [2.8.0 release notes](docs/release_notes_2.8.0.md) and
 [full changelog](docs/CHANGELOG.md) for current changes and historical releases.
 

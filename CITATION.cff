@@ -12,7 +12,7 @@ abstract: >-
   geological-survey data locked in the proprietary MapGIS format to enter
   the open-source geospatial stack and return to it.
 version: "2.8.0"
-date-released: 2026-12-02
+date-released: 2026-12-10
 license: Apache-2.0
 repository-code: https://github.com/leecugb/mapgis2shp
 url: https://github.com/leecugb/mapgis2shp/releases/tag/v2.8.0
@@ -72,7 +72,7 @@ preferred-citation:
       family-names: Zuo
       affiliation: Xi'an Mineral Resources Survey, China Geological Survey
   version: "2.8.0"
-  date-released: 2026-12-02
+  date-released: 2026-12-10
   license: Apache-2.0
   repository-code: https://github.com/leecugb/mapgis2shp
   url: https://github.com/leecugb/mapgis2shp/releases/tag/v2.8.0

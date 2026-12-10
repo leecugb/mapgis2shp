@@ -2,7 +2,7 @@
 
 - **Project:** mapgis2shp (`pymapgis` import name)
 - **Original review:** 2026-10-17 (2.4.0); header re-check 2026-10-18 (2.5.0)
-- **Current distribution-boundary re-check:** 2026-12-02 (2.8.0)
+- **Current distribution-boundary re-check:** 2026-12-10 (2.8.0)
 - **Current release scope reviewed:** 2.8.0 source, wheel and sdist configuration
 
 The 2.4.0/2.5.0 header review is retained as historical context. The current

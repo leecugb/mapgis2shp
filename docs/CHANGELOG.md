@@ -42,6 +42,14 @@
 - Replace preview-relative GeoPDF margins with compact measured layout: fit coordinate-label overhangs and actual legend dimensions, use fixed outer/gap spacing, center tall legends with balanced clearance, and report page/map-area metrics
 - Resolve the Chinese volcanic-lithofacies aliases `火山岩性岩相.WP`/`火山岩相.WP` for `LDZOFBB002.WP`, with requested and actual filenames retained in extraction reports
 
+## 2.8.0 (2026-12-10)
+
+- Optimize SLIB parsing and rendering: preserve continuous baselines, independent auxiliary rhythms and signed tick directions, derive repeat periods from actual geometry rather than offset indexes, and reject malformed payloads without aborting whole layers
+- Harden Subgraph decoding with empty-record rejection, wrong-library checks, indexed corruption audit, valid single/last-record bounds and finite-payload validation
+- Decode WT annotation text pools by record type, render non-empty native annotation text, avoid collision-derived annotation column growth, and preserve CHFCED fallback when pools are empty
+- Make coordinate passthrough tolerant of floating-point ulp differences while continuing to reject real geometry edits; recurse through line lists and normalized polygon rings
+- Validate with 569 passed and 32 skipped tests across graphic libraries, Subgraph, annotation text, native write-back and recursive coordinate comparisons
+
 ## 2.7.3 (2026-11-14)
 
 - Fix AEA/LCC first-standard-parallel overwrites, preserve appended attribute values with physical storage-length accounting and expanded records, and replace fuzzy polygon passthrough fingerprints with exact normalized-WKB comparison

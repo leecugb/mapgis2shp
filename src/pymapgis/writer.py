@@ -20,6 +20,7 @@ Compatible with Python 3.9+.
 from __future__ import annotations
 
 import datetime
+import math
 import os
 import struct
 import time
@@ -1989,8 +1990,8 @@ class Writer:
 
     def _split_param_columns(self, gdf: gpd.GeoDataFrame) -> pd.DataFrame:
         # Reader-only derived channels must not become new native attributes on
-        # every round-trip. The columns remain available on the input GDF; only
-        # the attribute-table projection excludes them.
+        # every round-trip. Preserve annotation_text once while excluding both the
+        # declared transient columns and collision-derived annotation_text_pool aliases.
         transient = [
             column
             for column in getattr(gdf, "attrs", {}).get("mapgis_transient_columns", ())
@@ -1998,7 +1999,9 @@ class Writer:
         ]
         if transient:
             gdf = gdf.drop(columns=transient)
-        attr = gdf.drop(columns=[gdf.geometry.name])
+        derived = {"annotation_text_pool"}
+        attr = gdf.drop(columns=[gdf.geometry.name] + [
+            column for column in derived if column in gdf.columns])
         if not self._graphic_params:
             return attr
         if self.shapeType == "LINE" and "linetype" in attr.columns:
@@ -2325,14 +2328,69 @@ class Writer:
         except Exception:
             return False
 
+    @staticmethod
+    def _float_sequences_close(left, right) -> bool:
+        """Compare nested coordinate sequences while allowing only floating-point ulp noise."""
+        if Writer._is_coordinate_pair(left) and Writer._is_coordinate_pair(right):
+            return all(math.isclose(xi, yi, rel_tol=1e-12, abs_tol=1e-12)
+                       for xi, yi in zip(left, right))
+        if len(left) != len(right):
+            return False
+        for a, b in zip(left, right):
+            if len(a) != len(b):
+                return False
+            if Writer._is_coordinate_pair(a) and Writer._is_coordinate_pair(b):
+                if not all(math.isclose(xi, yi, rel_tol=1e-12, abs_tol=1e-12)
+                           for xi, yi in zip(a, b)):
+                    return False
+            else:
+                for x, y in zip(a, b):
+                    if not Writer._float_sequences_close(x, y):
+                        return False
+        return True
+
+
+    @staticmethod
+    def _is_coordinate_pair(value) -> bool:
+        """Return True for an (x, y) numeric pair, not a list of pairs."""
+        return isinstance(value, (tuple, list, np.ndarray)) and len(value) == 2 \
+            and all(isinstance(component, (int, float, np.floating)) for component in value)
+
+
+    @staticmethod
+    def _polygon_geometries_close(left, right) -> bool:
+        """Compare normalized polygon ring coordinates without exact-WKB brittleness."""
+        if len(left) != len(right):
+            return False
+
+        def rings(geometry):
+            if geometry.geom_type == "Polygon":
+                return [geometry.exterior, *geometry.interiors]
+            if geometry.geom_type == "MultiPolygon":
+                return [ring for part in geometry.geoms for ring in rings(part)]
+            return []
+
+        for a, b in zip(left, right):
+            ra, rb = rings(a), rings(b)
+            if len(ra) != len(rb):
+                return False
+            for ring_a, ring_b in zip(ra, rb):
+                if len(ring_a.coords) != len(ring_b.coords):
+                    return False
+                if not np.allclose(ring_a.coords, ring_b.coords, rtol=1e-12, atol=1e-12):
+                    return False
+        return True
+
+
     def _simple_passthrough(
         self, keys: List[str], factor: float, kind: str
     ) -> Optional[dict]:
         """Return reader-stashed raw sections only for identical WT/WL geometry.
 
         Feature order, line membership, vertex order and every coordinate are
-        significant.  Approximate or unordered fingerprints can pair rewritten
-        attributes with stale geometry, so any difference forces re-encoding.
+        significant. Approximate or unordered fingerprints can pair rewritten
+        attributes with stale geometry, so any difference beyond floating-point
+        roundoff forces re-encoding.
         """
         pt = getattr(self._gdf, "attrs", {}).get("mapgis_section_passthrough")
         sections = (pt or {}).get("sections", {})
@@ -2362,7 +2420,7 @@ class Writer:
                 ]
                 return (
                     pt
-                    if src_pts == our_pts and src_pts
+                    if self._float_sequences_close(src_pts, our_pts) and src_pts
                     and self._source_params_match(sections, kind)
                     else None
                 )
@@ -2396,7 +2454,7 @@ class Writer:
             theirs = _key(src, stored=True)
             return (
                 pt
-                if ours == theirs and ours
+                if self._float_sequences_close(ours, theirs) and ours
                 and self._source_params_match(sections, kind)
                 else None
             )
@@ -2411,10 +2469,11 @@ class Writer:
     ) -> Optional[dict]:
         """Return reader-stashed raw sections only for identical geometry.
 
-        Full normalized WKB is compared for every polygon. Area/bbox-only
+        Full normalized ring geometry is compared for every polygon. Area/bbox-only
         fingerprints are deliberately avoided because they discard small but
-        real boundary edits. If exact equality cannot be established, the
-        geometry is re-encoded instead of silently restoring the source shape.
+        real boundary edits. If coordinate-level equality within floating-point ulp
+        cannot be established, the geometry is re-encoded instead of silently
+        restoring the source shape.
         """
         pt = getattr(self._gdf, "attrs", {}).get("mapgis_section_passthrough")
         sections = (pt or {}).get("sections", {})
@@ -2466,7 +2525,7 @@ class Writer:
             out = []
             for pid in pids:
                 geometry = builder.build(pid)
-                out.append(_shp.wkb.dumps(geometry, byte_order=1))
+                out.append(geometry)
             return out
 
         ours = _fingerprint(arcs, topo)
@@ -2480,7 +2539,7 @@ class Writer:
             ],
             [(int(t[2]), int(t[3])) for t in src_topo],
         )
-        if not ours or ours != theirs:
+        if not ours or not self._polygon_geometries_close(ours, theirs):
             return None
         return pt
 

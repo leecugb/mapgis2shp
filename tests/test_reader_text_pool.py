@@ -31,11 +31,15 @@ def test_annotation_text_uses_length_and_pool_offset():
     assert params["point_type"].tolist() == [1, 0, 0]
 
 
-def test_annotation_text_index_out_of_range_fails_closed():
+def test_annotation_text_index_out_of_range_degrades_per_record():
     pool = b"65"
     section = bytes(_POINT_RECORD_SIZE) + _record(3, 1, 0)
-    with pytest.raises(MapGISError, match="invalid WT annotation text index"):
-        _read_point_params(BytesIO(section), 0, len(section), pool)
+    params = _read_point_params(BytesIO(section), 0, len(section), pool)
+    assert params["annotation_text"].tolist() == [""]
+    assert params.attrs["annotation_text_errors"] == [{
+        "record": 0, "offset": 1, "length": 3,
+        "pool_bytes": 2, "reason": "invalid_annotation_text_index",
+    }]
 
 
 def test_derived_annotation_attribute_roundtrips_remain_stable(tmp_path):

@@ -2115,17 +2115,18 @@ class TestFeatureRhythm:
         expected_lines = [(0.069764, 0.279915), (0.413688, 0.627549), (0.763889, 0.964053)]
         for actual, expected in zip(r["lines"], expected_lines):
             assert actual == pytest.approx(expected)
-        # 三档竖短线 = (相邻线间隙中点, 刻度高 |y0|, 顶端)（2026-10-19
+        # 三档竖短线 = (相邻线间隙中点, y0原始符号, 顶端)（2026-10-19
         # 用户裁定：档文件序 = 间隙序——档1(短,0.0046)→第1间隙、
-        # 档2/档3(0.0073)→第2/3间隙；tick 与两侧 dash 等间距）
+        # 档2/档3(0.0073)→第2/3间隙；tick 与两侧 dash 等间距；
+        # 2026-12-10 复核：y0 的符号不得再通过 abs() 丢失）
         # 注意：本环境 pytest.approx 对嵌套 list 的 abs 容差不生效，
         # 逐元组断言（元组级别 abs 正常）
         assert r["dots"][0] == pytest.approx(
-            (0.34680144488811493, 0.0046241446, 0.0001), abs=1e-6)
+            (0.34680144488811493, -0.0046241446, 0.0001), abs=1e-6)
         assert r["dots"][1] == pytest.approx(
-            (0.6957188546657562, 0.0072672353, 0.0001), abs=1e-6)
+            (0.6957188546657562, -0.0072672353, 0.0001), abs=1e-6)
         assert r["dots"][2] == pytest.approx(
-            (1.0169082954525948, 0.0072672353, 0.0001), abs=1e-6)
+            (1.0169082954525948, -0.0072672353, 0.0001), abs=1e-6)
 
     def test_4x_family(self) -> None:
         from pymapgis.linesty import feature_rhythm
@@ -2172,13 +2173,13 @@ class TestFeatureRhythm:
         assert r["lines"][0] == pytest.approx((0.1203, 0.3044), abs=1e-6)
         assert r["lines"][1] == pytest.approx((0.4623, 0.6368), abs=1e-6)
         assert r["lines"][2] == pytest.approx((0.8077, 0.9744), abs=1e-6)
-        # 居中组：组1 @0.3542/0.4124（h 0.0041/0.0048）
-        assert r["dots"][0] == pytest.approx((0.35425, 0.0041, 0.001), abs=1e-4)
-        assert r["dots"][1] == pytest.approx((0.41245, 0.0048, 0.001), abs=1e-4)
-        assert r["dots"][2] == pytest.approx((0.69425, 0.0041, 0.001), abs=1e-4)
-        assert r["dots"][3] == pytest.approx((0.75025, 0.0041, 0.001), abs=1e-4)
-        assert r["dots"][4] == pytest.approx((1.01835, 0.0052, 0.001), abs=1e-4)
-        assert r["dots"][5] == pytest.approx((1.07635, 0.0052, 0.001), abs=1e-4)
+        # 居中组：组1 @0.3542/0.4124（y0 保留负号，不再取绝对值）
+        assert r["dots"][0] == pytest.approx((0.35425, -0.0041, 0.001), abs=1e-4)
+        assert r["dots"][1] == pytest.approx((0.41245, -0.0048, 0.001), abs=1e-4)
+        assert r["dots"][2] == pytest.approx((0.69425, -0.0041, 0.001), abs=1e-4)
+        assert r["dots"][3] == pytest.approx((0.75025, -0.0041, 0.001), abs=1e-4)
+        assert r["dots"][4] == pytest.approx((1.01835, -0.0052, 0.001), abs=1e-4)
+        assert r["dots"][5] == pytest.approx((1.07635, -0.0052, 0.001), abs=1e-4)
 
     def test_unadjudicated_none(self) -> None:
         from pymapgis.linesty import feature_rhythm
@@ -2224,7 +2225,8 @@ class TestFeatureRhythm:
 
     def test_38x_tooth_dash(self) -> None:
         from pymapgis.linesty import feature_rhythm
-        # 38|0：单线 + 矩形齿（坐标列 unit=1）
+        # 38|0：单线 + 矩形齿（坐标列 unit=1）。线段终点为0.6594，
+        # 但2026-12-10用户MapGIS复核确认真实重复周期为1.0。
         f0 = [0, 0, 0.6594, 0, 0.2188, 0, 0.2188, 0.1,
               0.4406, 0.1, 0.4406, 0, 0.2188, 0]
         st = self._style(f0, n=2, elems=[(0, 2, 0), (1, 5, 4)], aux=0, no=38)
@@ -2233,7 +2235,7 @@ class TestFeatureRhythm:
         assert r["lines"] == [(0.0, 0.6594)]
         assert r["teeth"][0][0] == pytest.approx((0.2188, 0.0), abs=1e-6)
         assert r["teeth"][0][2] == pytest.approx((0.4406, 0.1), abs=1e-6)
-        assert r["period_mm"] == pytest.approx(0.6594, abs=1e-6)
+        assert r["period_mm"] == pytest.approx(1.0, abs=1e-6)
         # 38|1：两段线 + 矩形齿；单元等间距 = 线起点差 0.5
         f1 = [0, 0, 0.375, 0, 0.5, 0, 0.875, 0, 0.125, 0,
               0.125, 0.1, 0.25, 0.1, 0.25, 0, 0.125, 0]
