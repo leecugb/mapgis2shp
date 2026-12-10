@@ -49,7 +49,7 @@ The original JWD vectors are **not bundled** in the current Git tree, wheel or s
 - Missing original JWD vectors produce an explicit optional-integration skip with acquisition guidance. An explicitly supplied invalid path or a checksum mismatch still fails the test instead of silently skipping it.
 - Archive inspection rejects any actual original JWD vector or `reader_native` data file. Processed testdata, generic SLIB, synthetic fixtures and the independent Writer SHP batches remain required and are checked strictly.
 
-The authoritative source is the public V1 *Spatial database of serial suite-tectonic map-sheets of mainland China (1:250,000)*, sheet **J43C001002**, produced by the Development and Research Center of China Geological Survey and distributed by the National Geological Archives of China. Dataset DOI: **10.23650/data.A.2018.NGA131703.K1.1.1.V1**; companion article DOI: **10.12029/gc2018Z101**. See [DATA_ATTRIBUTION.md](../../DATA_ATTRIBUTION.md) for citations, acquisition guidance and the usage boundary. No coordinate-warped or virtual-geological-unit derivatives are used.
+The authoritative source is the public V1 *Spatial database of serial suite-tectonic map-sheets of mainland China (1:250,000)*, sheet **J43C001002**, produced by the Development and Research Center of China Geological Survey and distributed by the National Geological Archives of China. Dataset DOI: **10.23650/data.A.2018.NGA131703.K1.1.1.V1**. See [DATA_ATTRIBUTION.md](../../DATA_ATTRIBUTION.md) for citations, acquisition guidance and the usage boundary. No coordinate-warped or virtual-geological-unit derivatives are used.
 
 Run the real integration tests after configuring the external data:
 

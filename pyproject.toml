@@ -1,10 +1,12 @@
 [build-system]
-requires = ["hatchling>=1.18.0"]
+# Hatchling 1.32 defaults to Metadata 2.5. Keep the 2.4-compatible release
+# path until the publishing toolchain is upgraded and verified for 2.5.
+requires = ["hatchling>=1.27.0,<1.32.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "mapgis2shp"
-version = "2.7.3"
+version = "2.8.0"
 description = "Open-source MapGIS vector interoperability, graphic-library parsing and original-library rendering with GeoPandas."
 readme = "README.md"
 license = { file = "LICENSE" }

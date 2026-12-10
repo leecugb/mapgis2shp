@@ -66,7 +66,7 @@ def _slib_root() -> Path:
 
 
 def _layers(root: Path):
-    # Exercise the same compatibility path as the manuscript Quickstart.
+    # Exercise the same compatibility path as the public Quickstart.
     return regression_layers(root)
 
 
@@ -343,7 +343,7 @@ def test_bundled_jwd_slib_fixture_manifest():
 
 
 def test_bundled_library_structural_census():
-    """Pin every structural-coverage total printed in the manuscript."""
+    """Pin every structural-coverage total printed in the public coverage report."""
     libraries = GraphicLibraries.from_directory(_slib_root())
 
     assert libraries.subgraph.symbol_count == 7360

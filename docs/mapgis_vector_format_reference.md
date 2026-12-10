@@ -373,6 +373,10 @@ Each record is sliced at the field descriptor's `storage offset`. String fields 
 
 Unknown field-type descriptors are skipped without shifting the retained raw descriptors used by the Writer. Truncated numeric values and invalid or non-finite date/time values decode as `None`; a non-positive attribute `record_length` raises `MapGISError` instead of leaking a low-level parsing exception.
 
+### WT native annotation text pool
+
+WT annotation text is independent of the attribute table. In each 93-byte section-0 record, bytes 1–2 store the little-endian uint16 byte length and bytes 3–4 store the little-endian uint16 offset into the section-1 text pool. With `read_point_params=True` or `read_graphic_params=True`, Reader decodes the referenced GBK bytes into `annotation_text` without changing `CHFCED`. An offset/length range beyond the pool raises `MapGISError` rather than returning clipped or misaligned text. If `annotation_text` is already an attribute, the decoded pool column is named `annotation_text_pool`; Reader marks it as transient so subsequent Writer calls do not repeatedly materialize it under truncated attribute names.
+
 ## Known limitations
 
 1. **Incomplete coordinate system**: The file only stores projection/ellipsoid index numbers. The full CRS depends on external `ellip.dat` and projection index tables. The current implementation embeds common ellipsoids (Beijing 54, Xi'an 80, WGS84, etc.) and projections (Gauss-Krüger, Albers, Lambert).

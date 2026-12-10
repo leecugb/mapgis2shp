@@ -6,6 +6,7 @@ import math
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 
@@ -466,6 +467,119 @@ def test_geosciml_attitude_dip_label_placement_and_lineation_exclusion():
     expected = (dx * tick + rx * offset, dy * tick + ry * offset)
     assert label.get_position() == pytest.approx(expected)
     assert label.get_rotation() == 0.0
+    fig.clear()
+
+
+def test_fault_attitude_dip_label_is_not_excluded():
+    symbol = Symbol(
+        no=1245,
+        type=1,
+        n=2,
+        header_len=4,
+        header_u16=[1, 2],
+        subpaths=[SubPath(points=[(0, -0.5), (0, 0.5)])],
+    )
+    renderer = make_renderer(
+        symbols={1245: symbol},
+        attitude_dip_labels=True,
+        attitude_dip_label_direction="symbol",
+        map_units_per_mm=1.0,
+    )
+    wt = gpd.GeoDataFrame(
+        {
+            "point_type": [1, 1, 1],
+            "symbol_no": [1245, 1245, 1245],
+            "height": [5.0, 5.0, 5.0],
+            "width": [5.0, 5.0, 5.0],
+            "angle": [0.0, 0.0, 0.0],
+            "color": [1, 1, 1],
+            "CHFCEC": ["断层产状", "线理", "断层辅助点"],
+            "GZBBAC": [0.0, 0.0, 0.0],
+            "GZBBAD": [47.0, 15.0, 22.0],
+        },
+        geometry=[Point(0, 0), Point(1000, 1000), Point(2000, 2000)],
+        crs="EPSG:32611",
+    )
+    assert renderer._layer_has_attitude_dips(wt)
+    fig, ax = make_axes()
+    report = renderer.draw_layer(ax, wt)
+    assert report["symbols"] == 3
+    assert report["attitude_dip_label"] == 1
+    assert [text.get_text() for text in ax.texts] == ["47"]
+    fig.clear()
+
+
+def test_literal_fault_placeholder_exclusion_preserves_numeric_annotations():
+    symbol = Symbol(
+        no=1851,
+        type=1,
+        n=1,
+        header_len=3,
+        header_u16=[1, 1],
+        subpaths=[SubPath(points=[(-0.5, 0.0), (0.5, 0.0)])],
+    )
+    renderer = make_renderer(
+        symbols={1851: symbol},
+        exclude_text_values=("断层性质",),
+        native_text_layout=False,
+    )
+    wt = gpd.GeoDataFrame(
+        {
+            "point_type": [0, 0, 0, 1],
+            "symbol_no": [0, 0, 0, 1851],
+            "height": [2.0, 2.0, 2.0, 2.0],
+            "width": [2.0, 2.0, 2.0, 2.0],
+            "spacing": [0.0, 0.0, 0.0, np.nan],
+            "angle": [0.0, 0.0, 0.0, 0.0],
+            "color": [1, 1, 1, 1],
+            "CHFCEC": ["断层性质"] * 4,
+            "CHFCED": ["断层性质", "50", "76", ""],
+        },
+        geometry=[Point(0, 0), Point(1000, 1000), Point(2000, 2000), Point(3000, 3000)],
+        crs="EPSG:32611",
+    )
+    fig, ax = make_axes()
+    report = renderer.draw_layer(ax, wt)
+    assert report["excluded_text"] == 1
+    assert report["text"] == 2
+    assert report["symbols"] == 1
+    assert [text.get_text() for text in ax.texts] == ["50", "76"]
+    fig.clear()
+
+
+def test_native_annotation_text_pool_drives_display_and_exact_exclusion():
+    renderer = make_renderer(
+        exclude_text_values=("断层性质",),
+        native_text_layout=False,
+    )
+    original = ["断层性质", "保留", "断层性质", "attr-fallback", "missing-fallback"]
+    wt = gpd.GeoDataFrame(
+        {
+            "point_type": [0, 0, 0, 0, 0],
+            "symbol_no": [0, 0, 0, 0, 0],
+            "height": [2.0, 2.0, 2.0, 2.0, 2.0],
+            "width": [2.0, 2.0, 2.0, 2.0, 2.0],
+            "spacing": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "angle": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "color": [1, 1, 1, 1, 1],
+            "CHFCEC": ["断层性质", "断层性质", "断层性质", "注记", "注记"],
+            "CHFCED": original,
+            "annotation_text": ["65", "", "断层性质", "", pd.NA],
+        },
+        geometry=[Point(index * 1000, 0) for index in range(5)],
+        crs="EPSG:32611",
+    )
+    fig, ax = make_axes()
+    report = renderer.draw_layer(ax, wt)
+    assert [text.get_text() for text in ax.texts] == [
+        "65",
+        "保留",
+        "attr-fallback",
+        "missing-fallback",
+    ]
+    assert report["annotation_text_from_pool"] == 1
+    assert report["excluded_text"] == 1
+    assert wt["CHFCED"].tolist() == original
     fig.clear()
 
 

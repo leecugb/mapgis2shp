@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.8.0 (2026-12-02)
+
+- Harden the AOI atlas workflow after independent audit: preserve same-layer seam colours before cross-layer fallback, use one CRS reference across layers, apply `max_page_m` to the composed page, normalize catalog roots, measure preview legend clearance and audit final-pass text margins/overlap
+- Use non-empty Reader-decoded `annotation_text` for native WT display and exact placeholder filtering, with `CHFCED` fallback and missing-scalar handling; report `annotation_text_from_pool` so the K45-style native-pool path is visible in AOI QA
+- Prepare consistent 2.8.0 package, citation and release metadata; constrain Hatchling to `>=1.27,<1.32` for Metadata 2.4 compatibility with the verified Twine toolchain, and add release-version consistency tests
+
+- Decode native WT section-1 annotation text through per-record uint16 lengths and pool offsets into `annotation_text` without overwriting `CHFCED`; fail closed on invalid indexes and verify K45 `CHFCAC=000268 -> 65` across six real WT layers
+- Preserve annotation attribute/pool channels across repeated Writer round-trips by marking collision-derived `annotation_text_pool` as Reader-transient, preventing `annotation_text_poo` schema drift and keeping import sorting lint-clean
+
+- Add exact-value native-text exclusion so the AOI workflow removes the literal `断层性质` placeholder without discarding same-category numeric fault annotations; verify lower-right-sheet values 50 and 76 remain drawable and retain Subgraph symbols
+- Include `断层产状` Subgraph records in attribute-derived dip labels so fault-attitude angles are not silently omitted; continue excluding lineation and auxiliary-point categories, with synthetic regression coverage
 
 - Preserve WT/WL feature order, line grouping and exact edited coordinates when deciding whether source sections can be passed through; malformed native section ranges now fail before oversized reads
 - Reject CLI input/output aliases that would overwrite the source file; validate Writer scale, duplicate columns and int16 graphic parameters, and write finite empty-file extents
@@ -10,6 +20,27 @@
 - Reject non-finite Writer coordinates, out-of-range unsigned graphic parameters and non-finite float32 graphic parameters instead of writing masked or NaN/Inf values
 - Wrap attribute encoding failures in `WriterError`, recognise NumPy scalar missing values, and require the Colorlib `C.U.G Colorg` signature before decoding colours
 - Compare verification round-trips in the source CRS so Writer's documented default UTM-to-Gauss-Kruger conversion is not misreported as coordinate corruption
+- Add `pymapgis.atlas` helpers for sheet-catalog search, AOI clipping/merging and quick PNG/SVG/GeoPDF rendering from a mounted 1:250,000 atlas
+- Keep AOI unit-code and dip-label fonts at explicit fixed point sizes and native line widths at fixed paper sizes; remove the historical 0.7 polygon-label reduction from this workflow
+- Resolve AOI CJK fonts against Matplotlib's registered TTC family names and exclude generic `地质注释`/`产状注释` placeholders from geological-code rendering
+- Add explicit `line_color_overrides` and correct atlas hydrology colour 503 to verified cyan `(0,255,255)`; core line rendering remains unchanged without an override
+- Distinguish MapGIS numeric colour values from display reference colours in the AOI workflow: keep Pcolor 1239 numeric RGB `(242,242,242)` while explicitly displaying its verified reference swatch `(242,77,38)`
+- Add AOI sheet-join style preference (`west/east/north/south/none`) so shared geological unit codes inherit fill/pattern/layer styles from one chosen side, with per-change provenance in the extraction report
+- Normalise case and trailing periods for sheet-join unit matching, so `ChSt.` and `Chst` are treated as the same geological unit
+- Separate geological display codes from case-folded match keys: `P2q` remains `P2q` in labels/reports while `p2q` is used only internally for sheet-join matching
+- Include every same-code polygon on adjacent sheets in edge-style matching, not only geometries touching the seam; select the nearest same-code donor and distinguish direct seam changes from same-unit propagation in the report
+- Synchronize shared-unit fill colours across overlapping WP layers so repeated thematic polygons cannot cover the preferred sheet-join colour; retain all source features and record these corrections as `cross_layer_fill_color`
+- Add diagonal `northwest/northeast/southwest/southeast` join preferences for 2×2 and larger sheet blocks, combining vertical and horizontal donor rules while preserving the `west` default; cover four-sheet propagation with synthetic and real-atlas tests
+- Add layer-scoped GB fallback matching for non-geological WP classes such as `LDLYAAE002.WP` snow/ice (`GB=73020`), harmonizing fill/pattern without changing source geometry or adding unnamed geological legend entries
+- Exclude only the literal `断层性质` WT placeholder text while retaining numeric fault annotations and same-category fault symbols; avoid whole-category filtering that removed valid dip values
+- Harden the audited AOI workflow across row-letter seams, reverse-direction fixpoint propagation, mixed-datum CRS merging, projected-unit scale calculations, right-side decoration spacing and preview-final layout; add per-seam status/convergence audits and explicit missing-CRS/stale-catalog/polar-input handling
+- Treat `pd.NA` as missing geological codes, preserve target visibility by not copying `class`, write the render report's own output path before serialization, and exclude generic `辅助点` text without dropping same-category symbols
+- Add final per-unit/per-sheet/per-layer fill-colour audits and inconsistent-unit summaries to AOI extraction reports, and require both merged-data and rendered-image QA in the AOI atlas workflow
+- Add automatic AOI geological-unit legends with final-renderer RGB colours, normalized-unit deduplication, editable Unicode script labels, source/layer provenance and configurable fixed-point layout
+- Add AOI neatlines, projected-CRS-derived geographic graticules and coordinate labels with fixed point sizes; expose independent legend/border/graticule CLI controls
+- Measure decorated GeoPDF layout before a final collision-aware render pass so PNG/SVG/GeoPDF share the final physical layout; preserve editable text and fully vector GeoPDF output
+- Replace preview-relative GeoPDF margins with compact measured layout: fit coordinate-label overhangs and actual legend dimensions, use fixed outer/gap spacing, center tall legends with balanced clearance, and report page/map-area metrics
+- Resolve the Chinese volcanic-lithofacies aliases `火山岩性岩相.WP`/`火山岩相.WP` for `LDZOFBB002.WP`, with requested and actual filenames retained in extraction reports
 
 ## 2.7.3 (2026-11-14)
 
@@ -28,7 +59,7 @@
 - Align fresh WT/WL/WP output with MapGIS SHP import: compute attribute-prefix descriptor offsets/counts and descriptor flags, add native ID/length/area fields, use native text/numeric declarations, write WT 65536 flags and coordinate-scaled boxes/extents, apply fresh polygon ring-count classes and cyclic fill colours, zero fresh legacy header stamps, and prevent geometry passthrough from discarding explicit style edits
 - Add external SHP→MapGIS reference tests covering binary coordinate sections, native auxiliary records, attribute descriptors, default graphics and style-preserving mode
 
-- Use original open-edition JWD/SLIB for current regression and examples, stop new JWD-derived synthetic variants, and strengthen dataset, companion-article and SLIB attribution in `DATA_ATTRIBUTION.md`
+- Use original open-edition JWD/SLIB for current regression and examples, stop new JWD-derived synthetic variants, and strengthen dataset and SLIB attribution in `DATA_ATTRIBUTION.md`
 - Add the fourth domestic Gauss-Kruger Writer batch (20 SHP cases and 18 native MapGIS outputs); preserve multipart geometry, valid topology, metric fields and null semantics while matching native point/line defaults, and reject native topology/empty-geometry defects instead of inheriting them
 - Add twelve third-batch Writer cases for large 24-bit ring-index offsets, projected UTM input, long attributes, null geometry and degenerate rings; reproject UTM to Gauss-Kruger (k=1) with the correct central meridian instead of writing UTM coordinates with incorrect metadata
 - Add eleven native SHP-to-MapGIS Writer cases with provenance manifests and source/wheel fixture access; align default WT point size 0.1 mm, colour 6 and pen width 0.1 mm, and default WL width 0.05 mm, X/Y coefficients 1.0 and `aux_flag=1` with the supplied native conversion reference
@@ -36,7 +67,7 @@
 - Add `examples/render_bundled_jwd.py` with PNG/PDF/SVG output and sanitized JSON reports, and run it in CI
 - Assert all 782 38|2 source vertices and `max_deviation <= 1e-9`, pin `drawn + excluded_text == 7094`, cover the published WP-backup layout, and add direct Subgraph/LINESTY/Fillgrph/Colorlib/Pcolor structural-census assertions
 - Select `geopandas<1.2` only in the `dev` reference environment because GeoPandas 1.2 changes edge pixels in the optional legacy rendering reference path; ordinary runtime requirements are unchanged
-- Synchronize the citation title and 2.7.1 Zenodo DOI, and clarify the SoftwareX validation artifacts and native-acceptance boundary
+- Synchronize the citation title and 2.7.1 Zenodo DOI, and clarify the validation artifacts and native-acceptance boundary
 
 ## 2.7.1 (2026-11-07)
 

@@ -2,7 +2,7 @@
 
 ## 当前使用原则
 
-自 **2026-11-08** 起，本项目停止生成新的 JWD 坐标扰动、虚拟地层单元或其他衍生仿真版本。后续测试、示例和论文图件以**开放版原始 JWD 矢量及配套 SLIB 图形库**为准，并加强来源引用。
+自 **2026-11-08** 起，本项目停止生成新的 JWD 坐标扰动、虚拟地层单元或其他衍生仿真版本。后续测试、示例和科研图件以**开放版原始 JWD 矢量及配套 SLIB 图形库**为准，并加强来源引用。
 
 历史仿真目录仅作为过程记录保留，不作为当前推荐数据、回归母本或发布依据。基本 Reader/Writer 单元测试夹具与上述 JWD 衍生仿真不同，仍按其各自 manifest 使用。
 
@@ -39,17 +39,15 @@ SLIB 是原始图形解释和渲染回归的一部分，不能用其他 MapGIS �
 
 左群强、叶天竺、冯艳丽、葛佐、王杨刚，2018. 中国陆域1∶25万分幅建造构造图空间数据库（V1）[数据集]. 中国地质调查局发展研究中心［生产者］，2006；全国地质资料馆［分发者］，2018-09-10. DOI: 10.23650/data.A.2018.NGA131703.K1.1.1.V1. 本研究使用其中库尔干幅（J43C001002）部分图层及配套 SLIB，仅用于软件测试与验证.
 
-左群强、叶天竺、冯艳丽、葛佐、王杨刚，2018. 中国陆域1∶25万分幅建造构造图空间数据库[J]. 中国地质, 45(S1): 1–26. DOI: 10.12029/gc2018Z101.
 
 ### English
 
 Zuo, Q., Ye, T., Feng, Y., Ge, Z., and Wang, Y. (2018). *Spatial database of serial suite-tectonic map-sheets of mainland China (1:250,000)* (V1) [Data set]. Development and Research Center of China Geological Survey [producer], 2006; National Geological Archives of China [distributor], 2018-09-10. https://doi.org/10.23650/data.A.2018.NGA131703.K1.1.1.V1. This work uses selected layers from sheet J43C001002 and the accompanying SLIB solely for software testing and validation.
 
-Zuo, Q., Ye, T., Feng, Y., Ge, Z., and Wang, Y. (2018). Spatial database of serial suite-tectonic map-sheets of mainland China (1:250,000). *Geology in China*, 45(S1), 1–26. https://doi.org/10.12029/gc2018Z101
 
 ## 图件与报告署名建议
 
-使用原始 JWD/SLIB 生成图件、测试报告或论文插图时，建议在图注或数据可用性声明中写明：
+使用原始 JWD/SLIB 生成图件、测试报告或科研插图时，建议在图注或数据可用性声明中写明：
 
 > 数据来源于《中国陆域1∶25万分幅建造构造图空间数据库》（V1）库尔干幅（J43C001002）部分图层及其配套 SLIB，由全国地质资料馆分发，DOI: 10.23650/data.A.2018.NGA131703.K1.1.1.V1。仅用于软件测试与验证。
 

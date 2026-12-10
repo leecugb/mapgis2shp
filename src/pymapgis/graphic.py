@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import numpy as np
+import pandas as pd
 
 from pymapgis.colorlib import ColorLib
 from pymapgis.fillgrph import FillgrphLib, pattern_geometry
@@ -48,14 +49,16 @@ PathLike = Union[str, Path]
 RGB = Tuple[float, float, float]
 MM_TO_PT = 72.0 / 25.4
 
+# Planar-attitude categories eligible for attribute-derived dip labels. Fault
+# attitudes are planar measurements too; lineation and auxiliary points are not.
+_ATTITUDE_DIP_CATEGORIES = frozenset({"", "产状", "断层产状"})
+
 # Native graphic parameter columns as concatenated by Reader (DBF attributes
 # first, native parameters last). field5/6/7 are unpublished WP payload
 # placeholders, never consulted by the renderer.
 _GRAPHIC_PARAMETER_NAMES = frozenset(
     name
-    for name in (
-        set(_POINT_PARAM_COLUMNS) | set(_LINE_PARAM_COLUMNS) | set(_POLYGON_PARAM_COLUMNS)
-    )
+    for name in (set(_POINT_PARAM_COLUMNS) | set(_LINE_PARAM_COLUMNS) | set(_POLYGON_PARAM_COLUMNS))
     if name not in {"field5", "field6", "field7"}
 )
 
@@ -100,8 +103,11 @@ class GraphicLibraries:
             subgraph=SubgraphLib(str(root / "Subgraph.lib")),
             fillgrph=FillgrphLib(str(root / "Fillgrph.lib")),
             color=ColorLib(str(root / "Colorlib.lib"), channel_order=channel_order),
-            pcolor=(PcolorLib(str(root / "Pcolor.lib"), channel_order=channel_order)
-                    if (root / "Pcolor.lib").is_file() else None),
+            pcolor=(
+                PcolorLib(str(root / "Pcolor.lib"), channel_order=channel_order)
+                if (root / "Pcolor.lib").is_file()
+                else None
+            ),
             directory=root,
         )
 
@@ -157,6 +163,10 @@ class GraphicRenderer:
         Explicit paper-mm to map-coordinate conversion.  Normally this is
         inferred from each layer's CRS.  It is required for layers without a
         CRS and is useful for local engineering coordinate systems.
+    fixed_line_widths:
+        If true, interpret native WL width values as fixed paper millimetres
+        (converted directly to typographic points), independent of map scale
+        and viewport. If false, retain the legacy scale/viewport calculation.
     color_overrides:
         Optional ``{color_number: (r, g, b)}`` mapping for installation-local
         or extended Pcolor entries. Applied to WP ``fill_color`` only; pattern,
@@ -164,6 +174,10 @@ class GraphicRenderer:
         RGB components must be in the 0–1 range. No inferred extended colours
         are enabled by default. Overrides are for thematic/comparison output,
         not for original graphic-library rendering.
+    line_color_overrides:
+        Optional explicit ``{line_color_number: (r, g, b)}`` map for verified
+        WL colour corrections. Disabled by default; native line colours remain
+        library-derived unless a caller supplies an override.
     unit_color_overrides:
         Optional ``{normalised_unit_code: (r, g, b)}`` map for verified
         unit-specific corrections (for example ``Qp3pal``). A matching unit
@@ -227,6 +241,13 @@ class GraphicRenderer:
         WT unit-code annotations are not duplicated over polygon labels. Use
         ``exclude_text_categories=()`` together with ``polygon_labels=False``
         for the legacy WT-only behaviour.
+    exclude_text_values:
+        Optional exact native annotation values whose text is omitted
+        independently of category. Non-empty decoded ``annotation_text`` is
+        preferred over ``CHFCED`` for both display and this comparison. This
+        removes literal placeholders without discarding numeric or other
+        informative annotations in the same category. Subgraph symbols are
+        never affected.
     text_category_scales:
         Optional CHFCEC-specific font-size multipliers.
     attitude_text_scale:
@@ -236,8 +257,9 @@ class GraphicRenderer:
     attitude_dip_labels:
         Derive dip-number labels from ``dip``/``GZBBAD`` for Subgraph attitude
         points, using the geoscimlchina right-of-dip-tick placement rule.
-        ``dip_az``/``GZBBAC`` supplies the dip direction. Only empty/``产状``
-        categories participate; lineation is not treated as planar attitude.
+        ``dip_az``/``GZBBAC`` supplies the dip direction. Empty, ``产状`` and
+        ``断层产状`` categories participate; lineation and auxiliary points are
+        not treated as planar attitude.
     attitude_dip_fontsize:
         Dip-label size in typographic points; default 3.5 pt.
     attitude_dip_tick_mm:
@@ -290,9 +312,11 @@ class GraphicRenderer:
         scale: float = 250000.0,
         map_units_per_mm: Optional[float] = None,
         color_overrides: Optional[Mapping[int, RGB]] = None,
+        line_color_overrides: Optional[Mapping[int, RGB]] = None,
         unit_color_overrides: Optional[Mapping[str, RGB]] = None,
         unit_code_fields: Sequence[str] = ("QDUECC", "QDUECD"),
         fallback_color: RGB = (0.85, 0.85, 0.85),
+        fixed_line_widths: bool = False,
         line_min_pt: float = 0.05,
         dot_min_pt: float = 0.2,
         symbol_line_width_pt: float = 0.25,
@@ -301,7 +325,7 @@ class GraphicRenderer:
         tile_pixels: int = 26,
         vector_patterns: bool = False,
         max_pattern_tiles: int = 40000,
-        max_pattern_bytes: int = 128 * 1024 ** 2,
+        max_pattern_bytes: int = 128 * 1024**2,
         max_vector_pattern_elements: int = 2000000,
         max_pattern_cycles: int = 100000,
         fallback_to_solid: bool = True,
@@ -316,6 +340,7 @@ class GraphicRenderer:
         polygon_label_randomize: bool = False,
         polygon_label_seed: Optional[int] = None,
         exclude_text_categories: Sequence[str] = ("代号",),
+        exclude_text_values: Sequence[str] = (),
         text_category_scales: Optional[Mapping[str, float]] = None,
         attitude_text_scale: float = 0.3,
         attitude_dip_labels: bool = False,
@@ -340,7 +365,8 @@ class GraphicRenderer:
             raise ValueError("fill_library='pcolor' requires Pcolor.lib")
         self.fill_library = fill_library
         if map_units_per_mm is not None and (
-                not math.isfinite(float(map_units_per_mm)) or float(map_units_per_mm) <= 0):
+            not math.isfinite(float(map_units_per_mm)) or float(map_units_per_mm) <= 0
+        ):
             raise ValueError("map_units_per_mm must be positive")
         if tile_pixels < 4:
             raise ValueError("tile_pixels must be at least 4")
@@ -356,12 +382,16 @@ class GraphicRenderer:
         self.color_overrides = {
             int(no): self._validate_rgb(rgb) for no, rgb in (color_overrides or {}).items()
         }
+        self.line_color_overrides = {
+            int(no): self._validate_rgb(rgb) for no, rgb in (line_color_overrides or {}).items()
+        }
         self.unit_color_overrides = {
             self._normalise_unit_code(code): self._validate_rgb(rgb)
             for code, rgb in (unit_color_overrides or {}).items()
         }
         self.unit_code_fields = self._string_tuple(unit_code_fields)
         self.fallback_color = self._validate_rgb(fallback_color)
+        self.fixed_line_widths = bool(fixed_line_widths)
         self.line_min_pt = float(line_min_pt)
         self.dot_min_pt = float(dot_min_pt)
         self.symbol_line_width_pt = float(symbol_line_width_pt)
@@ -388,8 +418,10 @@ class GraphicRenderer:
         if not math.isfinite(self.polygon_label_buffer_pt) or self.polygon_label_buffer_pt < 0:
             raise ValueError("polygon_label_buffer_pt must be non-negative and finite")
         self.polygon_label_max_offset_pt = float(polygon_label_max_offset_pt)
-        if (not math.isfinite(self.polygon_label_max_offset_pt)
-                or self.polygon_label_max_offset_pt <= 0):
+        if (
+            not math.isfinite(self.polygon_label_max_offset_pt)
+            or self.polygon_label_max_offset_pt <= 0
+        ):
             raise ValueError("polygon_label_max_offset_pt must be positive and finite")
         self.polygon_label_randomize = bool(polygon_label_randomize)
         self.polygon_label_seed = polygon_label_seed
@@ -399,13 +431,14 @@ class GraphicRenderer:
         self.exclude_text_categories = {
             str(x).strip() for x in self._string_tuple(exclude_text_categories)
         }
+        self.exclude_text_values = {
+            str(x).strip() for x in self._string_tuple(exclude_text_values)
+        }
         self.text_category_scales = {
-            str(category): float(value)
-            for category, value in (text_category_scales or {}).items()
+            str(category): float(value) for category, value in (text_category_scales or {}).items()
         }
         if any(
-            not math.isfinite(value) or value <= 0
-            for value in self.text_category_scales.values()
+            not math.isfinite(value) or value <= 0 for value in self.text_category_scales.values()
         ):
             raise ValueError("text_category_scales must contain positive finite values")
         self.attitude_text_scale = float(attitude_text_scale)
@@ -421,13 +454,15 @@ class GraphicRenderer:
         self.attitude_dip_tick_px = (
             None if attitude_dip_tick_px is None else float(attitude_dip_tick_px)
         )
-        if (self.attitude_dip_tick_px is not None
-                and (not math.isfinite(self.attitude_dip_tick_px)
-                     or self.attitude_dip_tick_px <= 0)):
+        if self.attitude_dip_tick_px is not None and (
+            not math.isfinite(self.attitude_dip_tick_px) or self.attitude_dip_tick_px <= 0
+        ):
             raise ValueError("attitude_dip_tick_px must be positive and finite when specified")
         self.attitude_dip_label_buffer_pt = float(attitude_dip_label_buffer_pt)
-        if (not math.isfinite(self.attitude_dip_label_buffer_pt)
-                or self.attitude_dip_label_buffer_pt < 0):
+        if (
+            not math.isfinite(self.attitude_dip_label_buffer_pt)
+            or self.attitude_dip_label_buffer_pt < 0
+        ):
             raise ValueError("attitude_dip_label_buffer_pt must be non-negative and finite")
         if attitude_dip_label_direction not in {"attribute", "symbol"}:
             raise ValueError("attitude_dip_label_direction must be 'attribute' or 'symbol'")
@@ -536,8 +571,12 @@ class GraphicRenderer:
                 raise ValueError("axes_rect must contain four finite values")
             left, bottom, width, height = (float(v) for v in axes_rect)
             if (
-                left < 0 or bottom < 0 or width <= 0 or height <= 0
-                or left + width > 1 or bottom + height > 1
+                left < 0
+                or bottom < 0
+                or width <= 0
+                or height <= 0
+                or left + width > 1
+                or bottom + height > 1
             ):
                 raise ValueError(
                     "axes_rect must be [left, bottom, width, height] within the figure"
@@ -613,8 +652,10 @@ class GraphicRenderer:
         bounds = text.get_window_extent(renderer=self._get_label_renderer(ax))
         buffer_px = float(buffer_pt) * ax.figure.dpi / 72.0
         return Bbox.from_extents(
-            bounds.x0 - buffer_px, bounds.y0 - buffer_px,
-            bounds.x1 + buffer_px, bounds.y1 + buffer_px,
+            bounds.x0 - buffer_px,
+            bounds.y0 - buffer_px,
+            bounds.x1 + buffer_px,
+            bounds.y1 + buffer_px,
         )
 
     def inspect_text_collisions(self, ax: Any, *, buffer_pt: float = 0.0) -> Dict[str, Any]:
@@ -627,10 +668,7 @@ class GraphicRenderer:
         if not math.isfinite(buffer_pt) or buffer_pt < 0:
             raise ValueError("buffer_pt must be non-negative and finite")
         ax.figure.canvas.draw()
-        texts = [
-            text for text in ax.texts
-            if text.get_visible() and text.get_text().strip()
-        ]
+        texts = [text for text in ax.texts if text.get_visible() and text.get_text().strip()]
         boxes = [self._buffered_text_bounds(ax, text, buffer_pt) for text in texts]
         overlaps = []
         for index, left in enumerate(texts):
@@ -638,16 +676,18 @@ class GraphicRenderer:
                 if not boxes[index].overlaps(boxes[right_index]):
                     continue
                 right = texts[right_index]
-                overlaps.append({
-                    "left_index": index,
-                    "right_index": right_index,
-                    "left_text": left.get_text(),
-                    "right_text": right.get_text(),
-                    "left_xy": list(left.get_position()),
-                    "right_xy": list(right.get_position()),
-                    "left_fontsize_pt": float(left.get_fontsize()),
-                    "right_fontsize_pt": float(right.get_fontsize()),
-                })
+                overlaps.append(
+                    {
+                        "left_index": index,
+                        "right_index": right_index,
+                        "left_text": left.get_text(),
+                        "right_text": right.get_text(),
+                        "left_xy": list(left.get_position()),
+                        "right_xy": list(right.get_position()),
+                        "left_fontsize_pt": float(left.get_fontsize()),
+                        "right_fontsize_pt": float(right.get_fontsize()),
+                    }
+                )
         return {
             "checked_text_artists": len(texts),
             "buffer_pt": float(buffer_pt),
@@ -819,11 +859,11 @@ class GraphicRenderer:
         for _, row in gdf.iterrows():
             if self._int(row.get("point_type")) != 1:
                 continue
-            # Keep the producer's category gate: only empty/产状 subgraph rows
-            # emit dip labels; 断层产状/lineation rows must not promote the
-            # layer into the dip-label layout band.
+            # Only planar-attitude subgraph rows emit dip labels; lineation
+            # and auxiliary-point rows must not promote the layer into the
+            # dip-label layout band.
             category = self._text(row.get("CHFCEC", "")).strip()
-            if category and category != "产状":
+            if category not in _ATTITUDE_DIP_CATEGORIES:
                 continue
             dip = self._float(row.get("dip"), float("nan"))
             if not math.isfinite(dip):
@@ -878,9 +918,19 @@ class GraphicRenderer:
     def _text(value: Any) -> str:
         if value is None:
             return ""
+        missing = pd.isna(value)
+        if isinstance(missing, (bool, np.bool_)) and missing:
+            return ""
         if isinstance(value, (float, np.floating)) and not math.isfinite(value):
             return ""
         return str(value)
+
+    def _native_annotation_text(self, row: Any) -> str:
+        """Return decoded native pool text when present, else the DBF value."""
+        pool_text = self._text(row.get("annotation_text", ""))
+        if pool_text.strip():
+            return pool_text
+        return self._text(row.get("CHFCED", ""))
 
     @classmethod
     def _int(cls, value: Any, default: int = 0) -> int:
@@ -939,6 +989,14 @@ class GraphicRenderer:
         report["unknown_colors"][key] = report["unknown_colors"].get(key, 0) + 1
         return self.fallback_color if fallback else None
 
+    def _line_color(self, number: Any, report: Dict[str, Any]) -> Optional[RGB]:
+        no = self._int(number)
+        if no in self.line_color_overrides:
+            key = str(no)
+            report["overridden_colors"][key] = report["overridden_colors"].get(key, 0) + 1
+            return self.line_color_overrides[no]
+        return self._color(number, report)
+
     # ------------------------------------------------------------------ WP
 
     @staticmethod
@@ -971,15 +1029,14 @@ class GraphicRenderer:
     def _label_offset_steps(self) -> List[float]:
         """Offset ladder in typographic points shared by polygon/dip labels."""
         steps = [0.0] + [
-            value for value in (4.0, 8.0, 12.0, 18.0, 24.0)
+            value
+            for value in (4.0, 8.0, 12.0, 18.0, 24.0)
             if value < self.polygon_label_max_offset_pt
         ]
         steps.append(self.polygon_label_max_offset_pt)
         return steps
 
-    def _place_polygon_label_with_buffer(
-        self, ax, label, point, geom, fontsize, kwargs, report
-    ):
+    def _place_polygon_label_with_buffer(self, ax, label, point, geom, fontsize, kwargs, report):
         """Place a label only when its buffered text box does not overlap."""
         inverse = ax.transData.inverted()
         base = ax.transData.transform((point.x, point.y))
@@ -996,20 +1053,27 @@ class GraphicRenderer:
                 # every offset with another text add/measure/remove cycle.
                 if (step == 0.0) != (dx == 0.0 and dy == 0.0):
                     continue
-                pixel = base + (dx * step * pixels_per_point,
-                                dy * step * pixels_per_point)
+                pixel = base + (dx * step * pixels_per_point, dy * step * pixels_per_point)
                 x, y = inverse.transform(pixel)
                 candidate = type(point)(x, y)
                 if not label_geometry.contains(candidate):
                     continue
                 text = ax.text(
-                    x, y, label, fontsize=fontsize, ha="center", va="center",
-                    zorder=12, parse_math=label.startswith("$\\mathrm{"),
+                    x,
+                    y,
+                    label,
+                    fontsize=fontsize,
+                    ha="center",
+                    va="center",
+                    zorder=12,
+                    parse_math=label.startswith("$\\mathrm{"),
                     bbox={"boxstyle": "round,pad=0.05", "fc": "white", "ec": "none", "alpha": 0.5},
                     **kwargs,
                 )
                 bounds = self._buffered_text_bounds(
-                    ax, text, self.polygon_label_buffer_pt,
+                    ax,
+                    text,
+                    self.polygon_label_buffer_pt,
                 )
                 if not any(bounds.overlaps(other) for other in self._label_boxes):
                     self._label_boxes.append(bounds)
@@ -1019,9 +1083,7 @@ class GraphicRenderer:
                 text.remove()
         return False
 
-    def _draw_polygon_label(
-        self, ax: Any, row: Any, geom: Any, report: Dict[str, Any]
-    ) -> None:
+    def _draw_polygon_label(self, ax: Any, row: Any, geom: Any, report: Dict[str, Any]) -> None:
         """Draw a complete unit code using the geosciml4china polygon scheme."""
         if not self.polygon_labels:
             return
@@ -1197,9 +1259,7 @@ class GraphicRenderer:
 
     def _pattern_geometry(self, number: int) -> Optional[dict]:
         if number not in self._pattern_geometry_cache:
-            self._pattern_geometry_cache[number] = pattern_geometry(
-                self.libraries.fillgrph, number
-            )
+            self._pattern_geometry_cache[number] = pattern_geometry(self.libraries.fillgrph, number)
         return self._pattern_geometry_cache[number]
 
     def _vector_tile_stroke_lw(self, native_width: int) -> float:
@@ -1247,18 +1307,16 @@ class GraphicRenderer:
                 tx = x0 + ix * width
 
                 def transform(points):
-                    return np.asarray([
-                        (tx + point[0] * width, ty + point[1] * height)
-                        for point in points
-                    ], dtype=float)
+                    return np.asarray(
+                        [(tx + point[0] * width, ty + point[1] * height) for point in points],
+                        dtype=float,
+                    )
 
                 for ring in geometry["fill_polygons"]:
                     if len(ring) >= 3:
                         polygons.append(transform(ring))
                 for index, points in enumerate(geometry["polylines"]):
-                    native_width = (
-                        polyline_widths[index] if index < len(polyline_widths) else 4
-                    )
+                    native_width = polyline_widths[index] if index < len(polyline_widths) else 4
                     line_width = self._vector_tile_stroke_lw(native_width)
                     for start, end in zip(points, points[1:]):
                         if start != end:
@@ -1287,9 +1345,7 @@ class GraphicRenderer:
         clip = self._polygon_patch(poly, facecolor="none", edgecolor="none")
         ax.add_patch(clip)
         if polygons:
-            collection = PolyCollection(
-                polygons, facecolors=[rgb], edgecolors="none", zorder=3
-            )
+            collection = PolyCollection(polygons, facecolors=[rgb], edgecolors="none", zorder=3)
             ax.add_collection(collection)
             collection.set_clip_path(clip)
         if segments:
@@ -1534,17 +1590,18 @@ class GraphicRenderer:
                     )
                 elif finite:
                     x0, y0, x1, y1 = segment
-                    result = self._normalise_rhythm({
-                        "kind": "single_pen",
-                        "strokes": [((x0, y0), (x1, y1))],
-                        "period_mm": 1.0,
-                    })
+                    result = self._normalise_rhythm(
+                        {
+                            "kind": "single_pen",
+                            "strokes": [((x0, y0), (x1, y1))],
+                            "period_mm": 1.0,
+                        }
+                    )
                 # Non-finite payloads stay unresolved so the WL fallback is
                 # reported honestly rather than becoming an empty pattern.
             else:
-                variant = (
-                    _aux_selects_subline(style, aux)
-                    and not all(item.is_solid for item in style.sublines)
+                variant = _aux_selects_subline(style, aux) and not all(
+                    item.is_solid for item in style.sublines
                 )
                 native = None if variant else style.rhythm()
                 if native and native.get("segments"):
@@ -1576,9 +1633,12 @@ class GraphicRenderer:
             if not lines:
                 continue
             self._bump(report, "drawn")
-            color = self._color(row.get("color"), report)
+            color = self._line_color(row.get("color"), report)
             width_mm = self._float(row.get("width"), 0.1)
-            line_width = max(width_mm * unit * points_per_unit, self.line_min_pt)
+            if self.fixed_line_widths:
+                line_width = max(width_mm * MM_TO_PT, self.line_min_pt)
+            else:
+                line_width = max(width_mm * unit * points_per_unit, self.line_min_pt)
             linetype = self._int(row.get("linetype"))
             aux = self._int(row.get("aux_linetype"))
             if self._int(row.get("aux_flag"), 0) != 0:
@@ -1614,7 +1674,7 @@ class GraphicRenderer:
                 main_pattern = main_pattern or outcome == "pattern"
                 if independent_aux:
                     aux_number = self._int(row.get("aux_color"))
-                    aux_color = self._color(aux_number, report) if aux_number else color
+                    aux_color = self._line_color(aux_number, report) if aux_number else color
                     aux_transparent_fills = self._int(row.get("transparent"), 0) != 0 and all(
                         abs(component - 1.0) <= 1e-12 for component in aux_color
                     )
@@ -1795,8 +1855,12 @@ class GraphicRenderer:
                         xy = np.asarray(line.coords)
                         if len(xy) >= 2:
                             ax.plot(
-                                xy[:, 0], xy[:, 1], color=color, lw=line_width,
-                                solid_capstyle="butt", zorder=4,
+                                xy[:, 0],
+                                xy[:, 1],
+                                color=color,
+                                lw=line_width,
+                                solid_capstyle="butt",
+                                zorder=4,
                             )
 
     @staticmethod
@@ -1834,8 +1898,8 @@ class GraphicRenderer:
             return []
         if clipped.is_empty:
             return []
-        candidates = [clipped] if clipped.geom_type == "Polygon" else list(
-            getattr(clipped, "geoms", [])
+        candidates = (
+            [clipped] if clipped.geom_type == "Polygon" else list(getattr(clipped, "geoms", []))
         )
         return [
             np.asarray(part.exterior.coords)
@@ -1959,9 +2023,7 @@ class GraphicRenderer:
                                 continue
                             c0 = curve.project(base.interpolate(lo))
                             c1 = curve.project(base.interpolate(hi))
-                            for part in self._substring_parts(
-                                curve, min(c0, c1), max(c0, c1)
-                            ):
+                            for part in self._substring_parts(curve, min(c0, c1), max(c0, c1)):
                                 for line in self._iter_lines(part):
                                     xy = np.asarray(line.coords)
                                     if d0 > d1:
@@ -2024,9 +2086,7 @@ class GraphicRenderer:
             # A partial motif at either endpoint is clipped, not discarded.
             # Bounding-box overlap also catches a wide ring whose vertices all
             # fall outside the source interval while its interior covers it.
-            overlaps = (distances.max(axis=1) >= 0.0) & (
-                distances.min(axis=1) <= total
-            )
+            overlaps = (distances.max(axis=1) >= 0.0) & (distances.min(axis=1) <= total)
             partial = overlaps & ~complete
             for index in np.flatnonzero(partial):
                 for clipped in self._clip_fill_to_range(distances[index], py, total):
@@ -2067,12 +2127,17 @@ class GraphicRenderer:
                 points[:, 0],
                 points[:, 1],
                 s=(2 * radii * points_per_unit) ** 2,
-                facecolors=[color if is_filled else "none"
-                            for color, is_filled in zip(buffer.dot_colors, filled)],
-                edgecolors=["none" if is_filled else color
-                            for color, is_filled in zip(buffer.dot_colors, filled)],
-                linewidths=[0.0 if is_filled else width
-                            for width, is_filled in zip(widths, filled)],
+                facecolors=[
+                    color if is_filled else "none"
+                    for color, is_filled in zip(buffer.dot_colors, filled)
+                ],
+                edgecolors=[
+                    "none" if is_filled else color
+                    for color, is_filled in zip(buffer.dot_colors, filled)
+                ],
+                linewidths=[
+                    0.0 if is_filled else width for width, is_filled in zip(widths, filled)
+                ],
                 zorder=5,
             )
         if buffer.fills:
@@ -2294,12 +2359,11 @@ class GraphicRenderer:
         if not self.polygon_label_avoid_collisions:
             return
         bounds = self._buffered_text_bounds(
-            ax, artist, self.attitude_dip_label_buffer_pt,
+            ax,
+            artist,
+            self.attitude_dip_label_buffer_pt,
         )
-        existing = (
-            self._label_boxes if obstacle_base is None
-            else self._label_boxes[:obstacle_base]
-        )
+        existing = self._label_boxes if obstacle_base is None else self._label_boxes[:obstacle_base]
         if any(bounds.overlaps(other) for other in existing):
             # Native annotation anchors are not moved merely to make the map
             # look cleaner. Their pre-existing collisions remain explicit.
@@ -2309,10 +2373,12 @@ class GraphicRenderer:
     def _draw_annotation(
         self, ax: Any, row: Any, point: Any, rgb: RGB, unit: float, report: Dict[str, Any]
     ) -> None:
-        raw = self._text(row.get("CHFCED", ""))
+        raw = self._native_annotation_text(row)
         if not raw.strip():
             self._bump(report, "text_skipped")
             return
+        if self._text(row.get("annotation_text", "")).strip():
+            self._bump(report, "annotation_text_from_pool")
         height = self._float(row.get("height"), 2.0)
         category = self._text(row.get("CHFCEC", "")).strip()
         category_scale = self._float(self.text_category_scales.get(category), 1.0)
@@ -2333,8 +2399,9 @@ class GraphicRenderer:
             for index, (char, mode) in enumerate(tokens):
                 # Script size/baseline is a display approximation; the stored
                 # character advance itself is used without an inferred factor.
-                offset = (0.0 if mode == "normal" else
-                          (-0.35 if mode == "sub" else 0.5) * height * unit)
+                offset = (
+                    0.0 if mode == "normal" else (-0.35 if mode == "sub" else 0.5) * height * unit
+                )
                 x = point.x + index * advance * unit * ca - offset * sa
                 y = point.y + index * advance * unit * sa + offset * ca
                 content = _mathtext_escape(char) if has_controls else char
@@ -2354,9 +2421,7 @@ class GraphicRenderer:
                     zorder=6,
                     **self._font_kwargs(row, char, report),
                 )
-                self._register_native_text(
-                    ax, artist, report, obstacle_base=obstacle_base
-                )
+                self._register_native_text(ax, artist, report, obstacle_base=obstacle_base)
             self._bump(report, "text")
             self._bump(report, "spaced_text")
             if spacing < 0:
@@ -2400,7 +2465,7 @@ class GraphicRenderer:
         on the dip tick. Only native attitude fields are consumed.
         """
         category = self._text(row.get("CHFCEC", "")).strip()
-        if category and category != "产状":
+        if category not in _ATTITUDE_DIP_CATEGORIES:
             return
         dipdir = self._float(row.get("dip_az"), float("nan"))
         if not math.isfinite(dipdir):
@@ -2416,16 +2481,15 @@ class GraphicRenderer:
             y_factor = 111320.0
         else:
             axis = crs.axis_info[0] if crs is not None and crs.axis_info else None
-            metres_per_unit = (
-                getattr(axis, "unit_conversion_factor", 1.0) if axis else 1.0
-            )
+            metres_per_unit = getattr(axis, "unit_conversion_factor", 1.0) if axis else 1.0
             x_factor = y_factor = metres_per_unit or 1.0
 
         end = None
         dx = dy = 0.0
-        if self.attitude_dip_label_direction == "symbol" and self._int(
-            row.get("symbol_no")
-        ) in {1245, 1249}:
+        if self.attitude_dip_label_direction == "symbol" and self._int(row.get("symbol_no")) in {
+            1245,
+            1249,
+        }:
             angle = math.radians(self._float(row.get("angle"), 0.0))
             ca, sa = math.cos(angle), math.sin(angle)
             symbol = self._symbol(self._int(row.get("symbol_no")))
@@ -2478,9 +2542,7 @@ class GraphicRenderer:
         height_m = 310.0 * scale_ratio
         margin_m = 60.0 * scale_ratio
         rx, ry = dy, -dx  # right-hand normal of the actual dip tick
-        offset_m = (
-            margin_m + (width_m / 2.0) * abs(rx) + (height_m / 2.0) * abs(ry)
-        )
+        offset_m = margin_m + (width_m / 2.0) * abs(rx) + (height_m / 2.0) * abs(ry)
         offset_x = rx * offset_m / x_factor
         offset_y = ry * offset_m / y_factor
         x = end[0] + offset_x
@@ -2498,30 +2560,30 @@ class GraphicRenderer:
         if self.polygon_label_avoid_collisions:
             original = (x, y)
             bounds = self._buffered_text_bounds(
-                ax, artist, self.attitude_dip_label_buffer_pt,
+                ax,
+                artist,
+                self.attitude_dip_label_buffer_pt,
             )
             if any(bounds.overlaps(other) for other in self._label_boxes):
                 base = ax.transData.transform(original)
                 # Probe the escape direction with the same data-space offset
                 # the anchor applied; raw (rx, ry) is only isotropic when the
                 # CRS unit conversion is uniform (x_factor == y_factor).
-                normal_display = (
-                    ax.transData.transform((x + offset_x, y + offset_y)) - base
-                )
+                normal_display = ax.transData.transform((x + offset_x, y + offset_y)) - base
                 normal_length = float(np.linalg.norm(normal_display))
                 inverse = ax.transData.inverted()
                 placed = False
                 if normal_length > 0:
                     normal_display = normal_display / normal_length
-                    steps = [
-                        value for value in self._label_offset_steps() if value > 0
-                    ]
+                    steps = [value for value in self._label_offset_steps() if value > 0]
                     for step in steps:
                         pixel = base + normal_display * (step * ax.figure.dpi / 72.0)
                         candidate = inverse.transform(pixel)
                         artist.set_position((candidate[0], candidate[1]))
                         bounds = self._buffered_text_bounds(
-                            ax, artist, self.attitude_dip_label_buffer_pt,
+                            ax,
+                            artist,
+                            self.attitude_dip_label_buffer_pt,
                         )
                         if not any(bounds.overlaps(other) for other in self._label_boxes):
                             self._bump(report, "attitude_dip_label_offset")
@@ -2533,7 +2595,9 @@ class GraphicRenderer:
                     # unresolved collision for final inspection.
                     artist.set_position(original)
                     bounds = self._buffered_text_bounds(
-                        ax, artist, self.attitude_dip_label_buffer_pt,
+                        ax,
+                        artist,
+                        self.attitude_dip_label_buffer_pt,
                     )
                     self._bump(report, "attitude_dip_label_collision")
             self._label_boxes.append(bounds)
@@ -2557,16 +2621,18 @@ class GraphicRenderer:
         # Subgraph points must remain available for symbol drawing and
         # attribute-derived dip labels even when their native text twins
         # are excluded to prevent duplication.
-        if category in self.exclude_text_categories and not is_subgraph:
+        native_text = self._native_annotation_text(row).strip()
+        if not is_subgraph and (
+            category in self.exclude_text_categories
+            or native_text in self.exclude_text_values
+        ):
             self._bump(report, "excluded_text")
             return
         points = list(self._iter_points(row.geometry))
         if not points:
             return
         rgb = self._color(row.get("color"), report)
-        symbol_scale = (
-            self.attitude_symbol_scale if category in {"", "产状"} else 1.0
-        )
+        symbol_scale = self.attitude_symbol_scale if category in {"", "产状"} else 1.0
         for point in points:
             if is_subgraph:
                 ok = self._draw_symbol(
@@ -2586,9 +2652,7 @@ class GraphicRenderer:
                 if ok:
                     self._bump(report, "drawn")
                     if self.attitude_dip_labels:
-                        self._draw_attitude_dip_label(
-                            ax, row, point, rgb, unit, crs, report
-                        )
+                        self._draw_attitude_dip_label(ax, row, point, rgb, unit, crs, report)
             else:
                 self._draw_annotation(ax, row, point, rgb, unit, report)
 
@@ -2651,8 +2715,7 @@ _MATHTEXT_LITERAL_ESCAPES = {
 def _mathtext_escape(value: str) -> str:
     """Escape literal label text while retaining supported Greek commands."""
     return "".join(
-        _GREEK_MATHTEXT.get(char, _MATHTEXT_LITERAL_ESCAPES.get(char, char))
-        for char in value
+        _GREEK_MATHTEXT.get(char, _MATHTEXT_LITERAL_ESCAPES.get(char, char)) for char in value
     )
 
 

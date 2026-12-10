@@ -1872,7 +1872,9 @@ class Writer:
         ``fill_color``/...), write them back into the graphic-parameter
         areas instead of the attribute table, giving mapgis -> shp -> mapgis
         parameter fidelity.  All columns of the group must be present for the
-        group to be consumed.
+        group to be consumed. Columns named by the Reader metadata entry
+        ``mapgis_transient_columns`` remain available to the caller but are not
+        repeatedly materialized as ordinary native attributes.
     geometry_type : {"POINT", "LINE", "POLYGON"}, optional
         Explicit geometry type, required only for empty GeoDataFrames.
 
@@ -1986,6 +1988,16 @@ class Writer:
     # -- internal helpers ---------------------------------------------------
 
     def _split_param_columns(self, gdf: gpd.GeoDataFrame) -> pd.DataFrame:
+        # Reader-only derived channels must not become new native attributes on
+        # every round-trip. The columns remain available on the input GDF; only
+        # the attribute-table projection excludes them.
+        transient = [
+            column
+            for column in getattr(gdf, "attrs", {}).get("mapgis_transient_columns", ())
+            if column in gdf.columns and column != gdf.geometry.name
+        ]
+        if transient:
+            gdf = gdf.drop(columns=transient)
         attr = gdf.drop(columns=[gdf.geometry.name])
         if not self._graphic_params:
             return attr

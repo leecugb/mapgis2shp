@@ -637,8 +637,7 @@ _POINT_PARAM_COLUMNS = ["point_type", "symbol_no", "height", "width", "spacing",
 
 
 def _read_point_params(
-    file_obj: BinaryIO, start: int, section_size: int,
-    text_pool: bytes | None = None,
+    file_obj: BinaryIO, start: int, section_size: int, text_pool: bytes | None = None
 ) -> pd.DataFrame:
     """Decode the graphic-parameter area of point records.
 
@@ -697,8 +696,11 @@ def _read_point_params(
     buf = file_obj.read(section_size)
     count = max(0, len(buf) // _POINT_RECORD_SIZE - 1)
     if count == 0:
-        return pd.DataFrame(columns=[
-            *_POINT_PARAM_COLUMNS, *(["annotation_text"] if text_pool is not None else [])])
+        columns = [
+            *_POINT_PARAM_COLUMNS,
+            *(["annotation_text"] if text_pool is not None else []),
+        ]
+        return pd.DataFrame(columns=columns)
 
     # Overlapping views of the kind-dependent fields: symbol_no (int16 @33)
     # overlaps the text height (float32 @33), so both are decoded for every
@@ -749,23 +751,21 @@ def _read_point_params(
         },
         columns=_POINT_PARAM_COLUMNS,
     )
-    annotation_text = []
-    for index in range(1, count + 1):
-        record = buf[index * _POINT_RECORD_SIZE:(index + 1) * _POINT_RECORD_SIZE]
-        length = int.from_bytes(record[1:3], "little")
-        offset = int.from_bytes(record[3:5], "little")
-        if length == 0:
-            annotation_text.append("")
-            continue
-        if text_pool is None:
-            annotation_text.append("")
-            continue
-        if offset < 0 or length < 0 or offset + length > len(text_pool):
-            raise MapGISError(
-                f"invalid WT annotation text index at record {index - 1}: "
-                f"offset={offset}, length={length}, pool_bytes={len(text_pool)}")
-        annotation_text.append(_decode_gbk(text_pool[offset:offset + length]))
     if text_pool is not None:
+        annotation_text = []
+        for index in range(1, count + 1):
+            record = buf[index * _POINT_RECORD_SIZE : (index + 1) * _POINT_RECORD_SIZE]
+            length = int.from_bytes(record[1:3], "little")
+            offset = int.from_bytes(record[3:5], "little")
+            if length == 0:
+                annotation_text.append("")
+                continue
+            if offset + length > len(text_pool):
+                raise MapGISError(
+                    f"invalid WT annotation text index at record {index - 1}: "
+                    f"offset={offset}, length={length}, pool_bytes={len(text_pool)}"
+                )
+            annotation_text.append(_decode_gbk(text_pool[offset : offset + length]))
         frame["annotation_text"] = annotation_text
     return frame
 
@@ -1361,7 +1361,11 @@ class Reader:
         millimetres, rotation angle in degrees). The columns ``point_type``,
         ``symbol_no``, ``height``, ``width``, ``spacing`` and ``angle`` are
         appended to :attr:`geodataframe` and are also available separately as
-        :attr:`point_params`. Default False (attribute table only).
+        :attr:`point_params`. When a section-1 text pool exists, native WT
+        annotation contents are decoded into ``annotation_text`` without
+        overwriting ``CHFCED``; an attribute-name collision uses
+        ``annotation_text_pool`` for the decoded pool value. Default False
+        (attribute table only).
     read_graphic_params : bool, optional
         Decode graphic parameters for any file type: point parameters for
         ``.wt`` (as above), line parameters for ``.wl`` (columns ``linetype``,
@@ -1499,7 +1503,8 @@ class Reader:
             self.geom = _read_points(file_obj, geom_start, geom_size, scale)
             if self._read_point_params or self._read_graphic_params:
                 self.point_params = _read_point_params(
-                    file_obj, geom_start, geom_size, self._raw_sections.get(1))
+                    file_obj, geom_start, geom_size, self._raw_sections.get(1)
+                )
         elif self.shapeType == "LINE":
             self.geom = _read_lines(
                 file_obj, geom_start, geom_size, coord_start, coord_size, scale
@@ -1580,6 +1585,7 @@ class Reader:
         # Graphic parameters align 1:1 with their features (points and lines
         # are never filtered; polygon params are filtered by the same active
         # IDs as the attribute rows), so same-length frames join column-wise.
+        transient_columns: List[str] = []
         for params in (self.point_params, self.line_params, self.polygon_params):
             if params.empty:
                 continue
@@ -1593,14 +1599,18 @@ class Reader:
             if "annotation_text" in data.columns and "annotation_text" in params.columns:
                 # Writer may serialize the derived annotation_text attribute.
                 # Preserve that attribute and expose the independently decoded
-                # pool value under a collision-free name instead of duplicating
-                # columns or discarding either native information channel.
+                # pool value under a collision-free name. Mark the latter as
+                # transient so Writer does not materialize it as a new attribute
+                # on every subsequent round-trip.
                 params = params.rename(columns={"annotation_text": "annotation_text_pool"})
+                transient_columns.append("annotation_text_pool")
             data = pd.concat(
                 [data.reset_index(drop=True), params.reset_index(drop=True)],
                 axis=1,
             )
         self.geodataframe = gpd.GeoDataFrame(data, crs=self.crs, geometry=self.geom)
+        if transient_columns:
+            self.geodataframe.attrs["mapgis_transient_columns"] = transient_columns
         self.geodataframe.attrs["mapgis_coordinate_scale_factor"] = (
             self.coordinate_scale_factor
         )

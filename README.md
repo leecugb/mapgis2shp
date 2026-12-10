@@ -138,6 +138,7 @@ The curated top-level API is defined by `pymapgis.__all__`:
 | Render WP / WL / WT | `GraphicRenderer`, `GraphicRenderResult`, `render_graphic_map()` |
 | Projection / GeoPDF module APIs | `pymapgis.render_projection.prepare_render_layers()`, `pymapgis.geopdf.write_vector_geopdf()`, `inspect_geopdf()` |
 | Bundled test data | `pymapgis.testing.fixture_path()`, `testdata_path()`, `usgs_conejo_path()`, `jwd_path()`, `slib_path()` |
+| AOI atlas helpers | `pymapgis.atlas.AtlasCatalog`, `extract_aoi_layers()`, `render_aoi_map()` |
 
 Legacy research helpers remain available from their implementation modules for
 compatibility, but are not all promoted to the curated top-level API. In
@@ -385,7 +386,12 @@ parameters. Orphan IDs are not silently joined to the wrong features.
 `make_valid=True` repairs reconstructed polygons by default; use `False` to keep
 the raw rings. `read_graphic_params=True` decodes WP/WL parameters, and
 `read_point_params=True` decodes WT parameters. Native parameters take
-precedence when a DBF column and a native parameter have the same name.
+precedence when a DBF column and a native parameter have the same name. With
+either WT parameter option enabled, a non-empty section-1 text pool is decoded
+into `annotation_text` using each record's byte offset and length; `CHFCED`
+remains unchanged. If that attribute name already exists, the decoded pool is
+exposed as `annotation_text_pool` and marked as a Reader-transient column so
+Writer does not append it as a new native attribute on every round-trip.
 
 CRS handling is metadata handling, not reprojection. The reader decodes
 projection and ellipsoid indices, the header scale at byte 143 and the
@@ -801,9 +807,10 @@ the current reference, the current reference and executable regressions take pre
 
 ## Release notes
 
-The current published release is **2.7.3**. Audit fixes in this source tree are listed
-under **Unreleased** until a new version is packaged. See the
-[full changelog](docs/CHANGELOG.md) for current changes and historical release notes.
+This source tree is preparing **2.8.0**; the latest published release remains
+**2.7.3** until the new artifacts are uploaded. See the
+[2.8.0 release notes](docs/release_notes_2.8.0.md) and
+[full changelog](docs/CHANGELOG.md) for current changes and historical releases.
 
 ## Development
 
@@ -860,6 +867,27 @@ path of the optional `pymapgis.rendering` module, which is excluded from release
 archives. The ordinary runtime requirement remains `geopandas>=0.12`; the
 public original-library JWD regression also passed with GeoPandas 1.2.0.
 
+### AOI rendering helpers
+
+`pymapgis.atlas` provides catalog, clipping/merging and rendering helpers for
+callers that explicitly supply a 1:250,000 atlas root. The database remains
+read-only and all catalogs and rendered outputs stay local:
+
+```python
+from pymapgis.atlas import AtlasCatalog, extract_aoi_layers, render_aoi_map
+
+catalog = AtlasCatalog.build("/path/to/user-specified-atlas")
+layers, extraction = extract_aoi_layers(
+    catalog, bbox=(73.5, 39.0, 75.0, 40.0), target_crs="EPSG:32643"
+)
+render_aoi_map(
+    layers, "outputs/aoi-demo", scale=250000, target_crs="EPSG:32643"
+)
+```
+
+This is render-level AOI processing, not nationwide seamless topology
+reconstruction.
+
 Run the smoke-test regression against all local MapGIS files:
 
 ```bash
@@ -902,7 +930,7 @@ V1 *Spatial database of serial suite-tectonic map-sheets of mainland China
 (1:250,000)*, sheet **J43C001002**, produced by the Development and Research
 Center of China Geological Survey and distributed by the National Geological
 Archives of China. Cite dataset DOI **10.23650/data.A.2018.NGA131703.K1.1.1.V1**
-and companion-article DOI **10.12029/gc2018Z101**. See
+See
 [DATA_ATTRIBUTION.md](DATA_ATTRIBUTION.md) for citations, acquisition guidance
 and the usage boundary. Public, non-classified and test-only status does not
 by itself grant redistribution permission, and the software licence does not
@@ -958,7 +986,7 @@ Its build job checks wheel and source-archive contents with
   implemented WT/WL/WP headers, sections, attributes, CRS and graphic parameters
 - [Rendering and GeoPDF](docs/rendering_geopdf.md) — target CRS, exact page scale,
   label layout, output guarantees and verification
-- [Full changelog](docs/CHANGELOG.md) — Unreleased audit fixes and historical releases
+- [Full changelog](docs/CHANGELOG.md) — 2.8.0 release candidate and historical releases
 - [MapGIS file-structure knowledge archive](docs/mapgis_file_structure_knowledge.md) —
   header fields, section layouts, display gates, and the evidence appendix
   from the native-format reverse-engineering sessions

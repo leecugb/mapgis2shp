@@ -105,18 +105,6 @@ tests/fixtures/reader_native/
 # Keep the executable README example's actual USGS-derived geological map.
 !docs/images/testdata_map.png
 
-# Exceptions: keep paper figures (publication assets)
-!paper/figures/*.png
-!paper/figures/*.pdf
-!mapgis2shp_submission/softwarex_architecture.png
-!mapgis2shp_submission/jwd_map.png
-
-# Local release and figure-audit work products
-mapgis2shp_submission/wheel_quickstart_*/
-mapgis2shp_submission/*.collision-audit.log
-mapgis2shp_submission/*.text-audit.log
-mapgis2shp_submission/*.collision-audit.pdf
-
 # Generated analysis artifacts (regenerated from scripts, not source)
 *_debug.png
 conversation_context_*.jsonl
@@ -127,3 +115,7 @@ detailed_parsing.*
 systematic_classification.*
 parsed_content.*
 samples_summary.txt
+
+# Generated local outputs and backup artifacts
+outputs/
+artifacts/

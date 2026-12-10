@@ -15,7 +15,6 @@
     "distributor": "National Geological Archives of China",
     "released": "2018-09-10",
     "doi": "10.23650/data.A.2018.NGA131703.K1.1.1.V1",
-    "companion_article_doi": "10.12029/gc2018Z101",
     "access_url": "http://dcc.cgs.gov.cn",
     "slib_provenance": "Five graphic libraries accompanying the same source dataset package",
     "current_use": "Original open-edition JWD vectors and SLIB only, for software testing and validation",
