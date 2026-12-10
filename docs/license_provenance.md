@@ -2,11 +2,11 @@
 
 - **Project:** mapgis2shp (`pymapgis` import name)
 - **Original review:** 2026-10-17 (2.4.0); header re-check 2026-10-18 (2.5.0)
-- **Current distribution-boundary re-check:** 2026-11-16 (2.7.3)
-- **Current release scope reviewed:** 2.7.3 source, wheel and sdist configuration
+- **Current distribution-boundary re-check:** 2026-12-10 (2.8.0)
+- **Current release scope reviewed:** 2.8.0 source, wheel and sdist configuration
 
 The 2.4.0/2.5.0 header review is retained as historical context. The current
-2.7.3 package additionally contains the original-library renderer, GeoPDF
+2.8.0 package additionally contains the original-library renderer, GeoPDF
 support, seven processed USGS test layers and five specifically authorized
 generic SLIB fixtures. The third-party section below describes the current
 boundary and supersedes the earlier statement that no graphic libraries were

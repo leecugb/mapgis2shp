@@ -801,8 +801,7 @@ the current reference, the current reference and executable regressions take pre
 
 ## Release notes
 
-The current published release is **2.7.3**. Audit fixes in this source tree are listed
-under **Unreleased** until a new version is packaged. See the
+The current published release is **2.8.0**. See the
 [full changelog](docs/CHANGELOG.md) for current changes and historical release notes.
 
 ## Development

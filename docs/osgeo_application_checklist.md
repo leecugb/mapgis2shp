@@ -127,7 +127,7 @@ website in order to share my work with more people!
 mapgis2shp (`pymapgis` on import) is an Apache-2.0 Python library and CLI for
 reading, writing, and converting MapGIS 6.x/67 binary vector formats. The
 repository is at https://github.com/leecugb/mapgis2shp and the current release
-is 2.7.3 on PyPI.
+is 2.8.0 in the current source tree.
 
 My OSGeo userid is "**insert OSGeo userid**" and I will need permission to
 create a project page.
@@ -148,7 +148,7 @@ reading, writing, and converting MapGIS 6.x/67 binary vector formats. It
 provides GeoPandas interoperability, CRS inference, polygon-topology
 reconstruction, graphic-parameter decoding, structural parsers for the five
 supported graphic libraries, and original-library rendering. The current
-release is 2.7.3 on PyPI.
+release is 2.8.0 in the current source tree.
 
 Project page: **insert the published project-page URL before sending**
 

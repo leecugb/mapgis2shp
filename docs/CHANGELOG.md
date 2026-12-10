@@ -11,6 +11,14 @@
 - Wrap attribute encoding failures in `WriterError`, recognise NumPy scalar missing values, and require the Colorlib `C.U.G Colorg` signature before decoding colours
 - Compare verification round-trips in the source CRS so Writer's documented default UTM-to-Gauss-Kruger conversion is not misreported as coordinate corruption
 
+## 2.8.0 (2026-12-10)
+
+- Optimize SLIB parsing and rendering: preserve continuous baselines, independent auxiliary rhythms and signed tick directions, derive repeat periods from actual geometry rather than offset indexes, and reject malformed payloads without aborting whole layers
+- Harden Subgraph decoding with empty-record rejection, wrong-library checks, indexed corruption audit, valid single/last-record bounds and finite-payload validation
+- Decode WT annotation text pools by record type, render non-empty native annotation text, avoid collision-derived annotation column growth, and preserve CHFCED fallback when pools are empty
+- Make coordinate passthrough tolerant of floating-point ulp differences while continuing to reject real geometry edits; recurse through line lists and normalized polygon rings
+- Validate with 569 passed and 32 skipped tests across graphic libraries, Subgraph, annotation text, native write-back and recursive coordinate comparisons
+
 ## 2.7.3 (2026-11-14)
 
 - Fix AEA/LCC first-standard-parallel overwrites, preserve appended attribute values with physical storage-length accounting and expanded records, and replace fuzzy polygon passthrough fingerprints with exact normalized-WKB comparison
