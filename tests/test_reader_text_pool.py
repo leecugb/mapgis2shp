@@ -1,12 +1,12 @@
 """Native WT annotation text-pool decoding regressions."""
+
 from io import BytesIO
 
 import geopandas as gpd
-import pytest
 from shapely.geometry import Point
 
 from pymapgis import Reader, Writer
-from pymapgis.reader import MapGISError, _POINT_RECORD_SIZE, _read_point_params
+from pymapgis.reader import _POINT_RECORD_SIZE, _read_point_params
 
 
 def _record(length: int, offset: int, point_type: int) -> bytes:
