@@ -355,10 +355,11 @@ def test_bundled_library_structural_census():
     assert all(not style.truncated for style in nonempty)
 
     assert libraries.fillgrph.count == 1337
+    # Exact legacy two-point-stroke layouts add 24 records, including patterns 8 and 11.
     assert sum(
         libraries.fillgrph.decode(no) is not None
         for no in range(1, libraries.fillgrph.count + 1)
-    ) == 1280
+    ) == 1304
     assert libraries.color.max_no == 870
     assert libraries.pcolor is not None
     assert libraries.pcolor.count == 4098

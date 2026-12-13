@@ -6,7 +6,9 @@
 全库 1280/1337 结构校验通过（95.7%）；旧版"描述区不透明"挂账解除）：
 
   文件   = [u32 count][N×6B 索引（u32 记录偏移 + u16 flag）][记录区]
-  记录   = [u16 grid][u16 unit][M×（10B 笔块 + 2B 对数）][坐标区]
+  记录   = [u16 grid][u16 unit][M×(10B 笔块 + 2B 对数）][坐标区]
+  兼容   = grid=1 的共享折线笔块旧式：1个10B笔块 + N个2B计数（均=2）
+           + N条两点线段；仅当 4+10+2N+16N==记录长度 时启用，其他异型仍返回 None。
   坐标区 = 各笔划 (x, y) 点对按笔划顺序拼接；重复点为冗余
            （笔划内 f32 位型相等的连续点=回描/落笔冗余，去重保留首现序；
            非相等点一律保留——0.003 容差曾摧毁密集曲线，F1 审计废止）
@@ -68,6 +70,41 @@ class FillPattern:
     # 兼容字段：全记录坐标（去重后 / 原始）——由各笔划拼接而来
     points: List[Tuple[float, float]] = field(default_factory=list)
     raw_points: List[Tuple[float, float]] = field(default_factory=list)
+
+
+def _decode_legacy_two_point_strokes(rec: bytes, no: int, grid: int, unit: int) -> Optional[FillPattern]:
+    """Decode the legacy grid=1 shared-line-block, two-point-stroke layout.
+
+    Layout: u16 grid + u16 unit + one 10-byte shared block + N u16 counts
+    (all exactly 2) + N two-point coordinate pairs. Every record must satisfy
+    4 + 10 + 2*N + 16*N == len(rec), unit > 0, and finite coordinates.
+    Other legacy layouts remain unsupported.
+    """
+    if grid != 1 or unit <= 0 or len(rec) < 32 or (len(rec) - 14) % 18:
+        return None
+    n = (len(rec) - 14) // 18
+    if n <= 0:
+        return None
+    kind, _, _, width, _ = _BLOCK.unpack_from(rec, 4)
+    if kind not in (KIND_LINE_HAIR, KIND_LINE):
+        return None
+    counts = [_U16.unpack_from(rec, 4 + 10 + i * 2)[0] for i in range(n)]
+    if any(count != 2 for count in counts):
+        return None
+    coordinate_start = 4 + 10 + 2 * n
+    if coordinate_start + 16 * n != len(rec):
+        return None
+    strokes: List[FillStroke] = []
+    raw: List[Tuple[float, float]] = []
+    for i in range(n):
+        points = [_PAIR.unpack_from(rec, coordinate_start + (i * 2 + j) * 8)
+                  for j in range(2)]
+        if not all(math.isfinite(value) for point in points for value in point):
+            return None
+        strokes.append(FillStroke(kind=kind, width=width, points=points))
+        raw.extend(points)
+    return FillPattern(no=no, grid=grid, unit=unit, strokes=strokes,
+                       points=_dedup_points(raw), raw_points=raw)
 
 
 class FillgrphLib:
@@ -147,7 +184,7 @@ class FillgrphLib:
             pts = _dedup_points(raw)
             return FillPattern(no=no, grid=grid, unit=unit,
                                strokes=strokes, points=pts, raw_points=raw)
-        return None
+        return _decode_legacy_two_point_strokes(rec, no, grid, unit)
 
 
 def _point_bits(point: Tuple[float, float]) -> bytes:
