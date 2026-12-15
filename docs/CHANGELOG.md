@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Separate repeat period from visible motif extent. Normalized coordinate-list payloads inside the `0→1` envelope use `period_mm=1.0`, while `motif_extent_mm` retains the visible span and trailing blank; out-of-envelope motifs use actual extent. Element offsets are payload indexes only and no longer produce periods. Verified 38|1 uses period 1.0 with extent 0.875 and trailing gap 0.125, rather than treating its 0.5 intra-cell start difference as the period
+
+- Set all six adjudicated style-3 variants to `period_mm=1.0` under the user-confirmed unit-period convention. Preserve native line lengths, dot positions, dot radii and repeated-group coordinates as intra-cell geometry instead of deriving 1.015625, 1.003125 or 0.650390625 mm periods from them
+
 ## 2.8.0 (2026-12-02)
 
 - Harden the AOI atlas workflow after independent audit: preserve same-layer seam colours before cross-layer fallback, use one CRS reference across layers, apply `max_page_m` to the composed page, normalize catalog roots, measure preview legend clearance and audit final-pass text margins/overlap

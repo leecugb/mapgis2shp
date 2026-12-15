@@ -238,7 +238,7 @@ def test_svg_boundary_reference_geometry():
     assert dash["lines"][1] == pytest.approx((0.650390625, 1.0))
 
     dash_dot = renderer._rhythm(3, 0)
-    assert dash_dot["period_mm"] == pytest.approx(1.015625)
+    assert dash_dot["period_mm"] == pytest.approx(1.0)
     assert dash_dot["lines"] == [(0.0, 0.625)]
     assert dash_dot["dots"] == [(0.8203125, 0.0, 0.03125)]
 

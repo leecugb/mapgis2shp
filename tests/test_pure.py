@@ -2081,18 +2081,18 @@ class TestFeatureRhythm:
         assert r["kind"] == "dash_dot"
         assert r["lines"] == [(0.0, 0.625)]
         assert r["dots"] == [(0.8203125, 0.03125)]
-        assert r["period_mm"] == pytest.approx(1.015625)
+        assert r["period_mm"] == pytest.approx(1.0)
 
     def test_sub4_same_decode(self) -> None:
         from pymapgis.linesty import feature_rhythm
-        # 记录内第二组 (0.65, 1.0) 为下一周期冗余复写
+        # 0.65 为单元内重复组位置；用户确认六个变体的周期均为 1.0。
         st = self._style([0, 0, 0.35, 0, 0.5, 0, 0.008, 0, 0, 0,
                           0.65, 0, 1.0, 0],
                          n=3, elems=((0, 2, 0), (3, 3, 4), (0, 2, 10)), aux=4)
         r = feature_rhythm(st, 4)
         assert r["kind"] == "dash_dot"
         assert r["lines"] == [(0.0, 0.35)]
-        assert r["period_mm"] == pytest.approx(0.65)
+        assert r["period_mm"] == pytest.approx(1.0)
 
     def test_sub5_interleave(self) -> None:
         from pymapgis.linesty import feature_rhythm
@@ -2236,7 +2236,8 @@ class TestFeatureRhythm:
         assert r["teeth"][0][0] == pytest.approx((0.2188, 0.0), abs=1e-6)
         assert r["teeth"][0][2] == pytest.approx((0.4406, 0.1), abs=1e-6)
         assert r["period_mm"] == pytest.approx(1.0, abs=1e-6)
-        # 38|1：两段线 + 矩形齿；单元等间距 = 线起点差 0.5
+        # 38|1：两段线 + 矩形齿；0.5 是单元内起点差，不是重复周期。
+        # 用户确认重复周期为 1.0，可见展宽为 0.875，周期末留白为 0.125。
         f1 = [0, 0, 0.375, 0, 0.5, 0, 0.875, 0, 0.125, 0,
               0.125, 0.1, 0.25, 0.1, 0.25, 0, 0.125, 0]
         st = self._style(f1, n=3, elems=[(0, 2, 0), (0, 2, 4), (1, 5, 8)],
@@ -2245,7 +2246,7 @@ class TestFeatureRhythm:
         assert r["kind"] == "tooth_dash"
         assert r["lines"][0] == pytest.approx((0.0, 0.375), abs=1e-6)
         assert r["lines"][1] == pytest.approx((0.5, 0.875), abs=1e-6)
-        assert r["period_mm"] == pytest.approx(0.5, abs=1e-6)
+        assert r["period_mm"] == pytest.approx(1.0, abs=1e-6)
         # 38|2 已落码（2026-10-20 用户图面确认：基线+等腰三角齿）——
         # 本夹具在 aux=2 下同为 tooth_dash（同族同构）
 

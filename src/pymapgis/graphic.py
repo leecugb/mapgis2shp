@@ -1501,11 +1501,7 @@ class GraphicRenderer:
             "fills": [],
             "unknown_fills": 0,
         }
-        periods = []
         for subline in sublines:
-            period = subline.period_mm
-            if period is not None and period > 0:
-                periods.append(period)
             for kind, data in subline.parameter_geometry():
                 if kind == "gap":
                     continue
@@ -1546,6 +1542,7 @@ class GraphicRenderer:
             # Preserve positive offsets while also accounting for payload that
             # extends left of the repeat origin.
             extent = max(xs) - min(0.0, min(xs))
+            out["motif_extent_mm"] = extent
             full_baseline = (
                 len(out["polylines"]) == 1
                 and len(out["polylines"][0]) == 2
@@ -1560,6 +1557,7 @@ class GraphicRenderer:
                 and not out["dots"]
                 and not out["unknown_fills"]
             )
+            normalized_unit_motif = all(-0.01 <= x <= 1.01 for x in xs)
             if full_baseline:
                 # A coordinate-list motif whose only stroke covers the complete
                 # 0→1 envelope has a continuous baseline. Element offsets locate
@@ -1569,10 +1567,15 @@ class GraphicRenderer:
                 x0 = out["polylines"][0][0][0]
                 x1 = out["polylines"][0][1][0]
                 out["period_mm"] = abs(x1 - x0)
+            elif normalized_unit_motif:
+                # Normalized payload uses a unit repeat envelope. Visible motif
+                # extent and trailing blank are separate from the repeat period.
+                # Element offsets are payload indexes and never enter this rule.
+                out["period_mm"] = 1.0
             else:
-                out["period_mm"] = max(periods + [extent])
+                out["period_mm"] = extent
         else:
-            out["period_mm"] = max(periods + [1.0])
+            out["period_mm"] = 1.0
         if out["period_mm"] <= 0:
             out["period_mm"] = 1.0
         return out

@@ -575,6 +575,14 @@ than being replaced by generic geometry. Raised-line variants such as `48|0`
 use the library's actual segment intervals rather than screen-space dash
 constants; source vertices are preserved on curved base lines, and `x_coef` /
 `y_coef` scale longitudinal rhythm and transverse offset respectively.
+For normalized coordinate-list motifs whose coordinates all lie inside the
+`0→1` envelope, `period_mm=1.0` defines the repeat period while
+`motif_extent_mm` separately records the visible extent and any trailing blank.
+An exact filled full baseline retains its verified baseline-span rule. Motifs
+outside the normalized envelope use their actual extent as the conservative
+fallback. Element offsets are payload indexes only and are never converted into
+repeat periods; `SubLine.period_mm` returns `None` when no independent rhythm
+or geometry contract determines a period.
 Coincident solid dots in the verified 16/17 records are merged by their visible
 union, retaining the largest radius without overplotting redundant references.
 Zero-offset rhythm strokes, including the 38|2 solid baseline, are clipped

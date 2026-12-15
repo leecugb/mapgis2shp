@@ -106,7 +106,8 @@ UNIT_FOLLOW = 2      # 随动/间隔（16/17）
 UNIT_DOT = 3         # 画点（线型 4）
 UNIT_SYMBOL_MIN = 5  # ≥此值为子图号（258/259 实证）
 
-# 元素 offset 单位（0.1mm）
+# Legacy offset display unit. Offsets locate payload groups and are never
+# converted into repeat periods.
 OFFSET_UNIT_MM = 0.1
 
 # 亚视觉线宽阈值（16/17 回溯：0.078mm 线分量判隐匿）
@@ -300,9 +301,9 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
       - 在适用记录族中渲染**主记录 sub[aux]**；aux 记录的笔不由此函数
         负责（3|1 的红色 24B 实线笔已裁定不由本单记录路径绘制）。
       - 节奏 f32 = (x, y) 坐标对序列；点/竖线与线相间、与两侧线等距。
-      - 线型 3：sub0–4 同构 dash_dot（线 0→f[2]、点@f[4] r=f[6]、
-        两侧空白对称、周期 = 线 + 2×空 + 2×r；sub4 记录内第二组为
-        下周期冗余复写）；sub5 = tick_dash_interleave（3 档 ×4 遍 +
+      - 线型 3：sub0–4 同构 dash_dot（线 0→f[2]、点@f[4] r=f[6]；
+        六个变体的周期均由用户裁定为 1.0，实线、点半径和重复组位置只描述
+        单元内几何）；sub5 = tick_dash_interleave（3 档 ×4 遍 +
         尾段三线，_tick_line_rhythm）。
       - 线型 4：sub0–2 = dash_double_dot（短线 + 双点；4|1 双点与
         两侧线等距裁定）；sub3 = tick_dash_interleave（6 档 ×5 遍 +
@@ -361,12 +362,12 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
             if len(f) < 8:
                 return None
             solid, dot_pos, dot_r = f[2], f[4], f[6]
-            gap = dot_pos - dot_r - solid      # 线末端→点边缘（两侧对称）
-            period = solid + 2 * gap + 2 * dot_r
+            # 2026-12-15 用户裁定：六个变体的重复周期均为 1.0。
+            # 实线长度、点位置、点半径和重复组位置仅描述单元内几何。
             return {"kind": "dash_dot",
                     "lines": [(0.0, solid)],
                     "dots": [(dot_pos, dot_r)],
-                    "period_mm": period}
+                    "period_mm": 1.0}
         if len(f) < 48:
             return None
         lines, dots = _tick_line_rhythm(f, 1.0, 3, 4)
@@ -444,11 +445,9 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
     # 确认：基线 0→1.0 + 等腰三角齿（底 0.4492–0.5508 贴基线、顶点
     # (0.5, 0.1504)）——断层域推覆体界线，GZEEB 35 77%）。
     # unit=1 元素 = 坐标列填充多边形（齿），unit∈{0,5} 元素 = 线起
-    # 终点对；**基本单元等间距**——周期 = 相邻线起点差的最小正值
-    # （38|1 实证：线起点 0/0.5 → 周期 0.5，此前误把记录末 x=0.875
-    # 当周期的教训）；38|2 单线记录按线终点。2026-12-10 用户 MapGIS
-    # 复核进一步确认：38|0 的真实重复周期为 1.0，不能直接用其 0.659375
-    # 的线段终点代替周期；该裁定仅作用于 aux=0，不强制统一其他线型。
+    # 终点对。2026-12-15 用户复核：38|0 的可见线段终点 0.659375
+    # 和 38|1 的可见展宽 0.875 都不是重复周期；38 族的重复周期均为 1.0。
+    # 38|1 两条线的起点差 0.5 仅是单元内布局，不得用来代替周期。
     if style.no == 38:
         if aux not in (0, 1, 2):
             return None
@@ -463,7 +462,7 @@ def feature_rhythm(style: Optional[LineStyle], aux: int = 0) -> Optional[dict]:
         return {"kind": "tooth_dash",
                 "lines": lines,
                 "teeth": teeth,
-                "period_mm": 1.0 if aux == 0 else _period_from_lines(lines)}
+                "period_mm": 1.0}
     # 线型 14（2026-10-19 用户目视定案）：14|0 = 双平行线 + 左段填充带
     # （unit=5 对 = 线起终点，水平 → lines(x0,x1,y)；unit=1 marker=5
     # = 双线间填充矩形闭合多边形；sub0 唯一，周期 1.0）
@@ -1038,11 +1037,13 @@ class SubLine:
 
     @property
     def period_mm(self) -> Optional[float]:
-        """周期长：max(offset) × 0.1mm（211：元素1@10 → 1.0mm 锚定）。
-        沿线节奏型的真实周期以点列末 x 为准（见 inline_pattern）。"""
-        if not self.elements:
-            return None
-        return max(e.offset for e in self.elements) * OFFSET_UNIT_MM
+        """Repeat period is not encoded by element offsets.
+
+        Offsets locate f32 payload groups and have no spatial-period meaning.
+        A repeat period must instead come from a verified rhythm or actual
+        geometry; this record alone cannot determine one and returns None.
+        """
+        return None
 
     @property
     def inline_pattern(self) -> Optional[List[Tuple[float, float, float]]]:

@@ -319,7 +319,9 @@ def test_parallel_unconformity_uses_selected_subline_variant():
     # sub1 is a different variant and must not be overlaid for 48|0.
     assert len(rhythm["polylines"]) == 3
     variant = renderer._payload_rhythm(style, subline=1)
-    assert variant["period_mm"] == pytest.approx(1.2)
+    assert variant["period_mm"] == pytest.approx(1.0)
+    assert variant["motif_extent_mm"] == pytest.approx(1.0)
+    assert sub1.period_mm is None  # offset is a payload index, not a period
     assert variant["polylines"][0] == [(0.0, 0.0), (0.4, 0.0)]
     # 已裁定的 48|1 变体必须使用 sub1，而非把 sub0/sub1 混画。
     adjudicated = renderer._rhythm(48, 1)
@@ -474,7 +476,8 @@ def test_structural_aux_variant_selects_matching_subline():
     renderer = make_renderer(styles={900: style})
     rhythm = renderer._rhythm(900, 1)
     assert rhythm["polylines"] == [[(0.1, 0.1), (0.8, 0.1)]]
-    assert rhythm["period_mm"] == pytest.approx(0.8)
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["motif_extent_mm"] == pytest.approx(0.8)
 
 
 def test_structural_rhythm_overlays_all_solid_pens():
@@ -494,7 +497,8 @@ def test_structural_rhythm_overlays_all_solid_pens():
         [(0.0, 0.0), (0.4, 0.0)],
         [(0.0, 0.2), (0.8, 0.2)],
     ]
-    assert rhythm["period_mm"] == pytest.approx(0.8)
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["motif_extent_mm"] == pytest.approx(0.8)
 
 
 def test_unknown_dot_fill_is_reported_not_adjudicated():
@@ -1197,11 +1201,11 @@ def test_full_baseline_rejects_dot_and_unknown_fill_gates():
         is_solid=False, period_mm=1.4,
         parameter_geometry=lambda: [*base, ("dot", (0.5, 0.0, 0.05, None))],
     )])
-    assert GraphicRenderer._payload_rhythm(dotted)["period_mm"] == pytest.approx(1.4)
-    assert GraphicRenderer._payload_rhythm(unknown)["period_mm"] == pytest.approx(1.4)
+    assert GraphicRenderer._payload_rhythm(dotted)["period_mm"] == pytest.approx(1.0)
+    assert GraphicRenderer._payload_rhythm(unknown)["period_mm"] == pytest.approx(1.0)
 
 
-def test_full_baseline_requires_exact_complete_baseline():
+def test_partial_baseline_normalized_motif_keeps_unit_period():
     from types import SimpleNamespace
 
     style = SimpleNamespace(sublines=[SimpleNamespace(
@@ -1211,7 +1215,66 @@ def test_full_baseline_requires_exact_complete_baseline():
             ("segment", (0.0, 0.0, 0.5, 0.0)),
         ],
     )])
-    assert GraphicRenderer._payload_rhythm(style)["period_mm"] == pytest.approx(1.4)
+    assert GraphicRenderer._payload_rhythm(style)["period_mm"] == pytest.approx(1.0)
+    assert GraphicRenderer._payload_rhythm(style)["motif_extent_mm"] == pytest.approx(0.6)
+
+
+def _stroke_only_baseline_style(baseline_end=0.9980860948562622):
+    from types import SimpleNamespace
+
+    short_segments = []
+    for start in (0.0657637715, 0.3990967572, 0.7324297428):
+        for height in (0.1061078236, 0.1666387618):
+            short_segments.append(
+                ("segment", (start, height, start + 0.1990056932, height)))
+    return SimpleNamespace(sublines=[SimpleNamespace(
+        is_solid=False, period_mm=2.4,
+        parameter_geometry=lambda: [
+            *short_segments,
+            ("segment", (0.0, -0.0025776778, baseline_end, -0.0025776778)),
+        ],
+    )])
+
+
+def test_stroke_only_unit_baseline_overrides_offset_derived_period():
+    # A multi-stroke motif has three short double-line cells and one nearly
+    # complete horizontal baseline. Element offsets must not inflate its period.
+    rhythm = GraphicRenderer._payload_rhythm(_stroke_only_baseline_style())
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["motif_extent_mm"] == pytest.approx(0.9980860948562622)
+    assert len(rhythm["polylines"]) == 7
+
+
+def test_stroke_only_partial_baseline_keeps_unit_period_and_extent():
+    rhythm = GraphicRenderer._payload_rhythm(
+        _stroke_only_baseline_style(baseline_end=0.85))
+    # Unit period is independent of both the visible envelope and legacy offset.
+    assert rhythm["period_mm"] == pytest.approx(1.0)
+    assert rhythm["motif_extent_mm"] == pytest.approx(0.7324297428 + 0.1990056932)
+
+
+def test_stroke_only_unit_baseline_rejects_motif_outside_envelope():
+    style = _stroke_only_baseline_style()
+    original = style.sublines[0].parameter_geometry
+    def shifted_motif():
+        geometry = original()
+        kind, (x0, y0, x1, y1) = geometry[0]
+        return [(kind, (x0 + 1.0, y0, x1 + 1.0, y1)), *geometry[1:]]
+    style.sublines[0].parameter_geometry = shifted_motif
+    assert GraphicRenderer._payload_rhythm(style)["period_mm"] == pytest.approx(1.2647694647)
+
+
+def test_stroke_only_reversed_unit_baseline_overrides_offset_period():
+    from types import SimpleNamespace
+
+    style = _stroke_only_baseline_style()
+    original = style.sublines[0].parameter_geometry
+    def reversed_baseline():
+        geometry = original()
+        x0, y0, x1, y1 = geometry[-1][1]
+        return [*geometry[:-1], ("segment", (x1, y1, x0, y0))]
+    style.sublines[0].parameter_geometry = reversed_baseline
+    assert GraphicRenderer._payload_rhythm(style)["period_mm"] == pytest.approx(1.0)
 
 
 def test_full_baseline_payload_stamps_a_continuous_line():
@@ -1258,8 +1321,18 @@ def test_bundled_slib_38_aux0_uses_native_confirmed_unit_period():
 
     renderer = GraphicRenderer(GraphicLibraries.from_directory(testing.slib_path()))
     assert renderer._rhythm(38, 0)["period_mm"] == pytest.approx(1.0)
-    # The separate 38|1 multi-start rhythm is not overridden by the 38|0 ruling.
-    assert renderer._rhythm(38, 1)["period_mm"] == pytest.approx(0.5)
+    # The 0.5 start difference is intra-cell spacing, not the 1.0 repeat period.
+    assert renderer._rhythm(38, 1)["period_mm"] == pytest.approx(1.0)
+
+
+def test_all_six_dash_dot_variants_use_unit_period():
+    from pymapgis import testing
+
+    renderer = GraphicRenderer(GraphicLibraries.from_directory(testing.slib_path()))
+    for aux in range(6):
+        rhythm = renderer._rhythm(3, aux)
+        assert rhythm is not None
+        assert rhythm["period_mm"] == pytest.approx(1.0)
 
 
 def test_independent_aux_keeps_main_default_rhythm():
