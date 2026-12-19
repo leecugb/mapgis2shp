@@ -190,13 +190,31 @@ class SubgraphLib:
         self.data = Path(path).read_bytes()
         self.offsets: List[int] = []
         self.invalid_offsets: List[Tuple[int, int]] = []
-        if len(self.data) >= 4:
+        if len(self.data) >= 8:
             first = self._u32(0)
-            if 4 <= first <= len(self.data) and first % 4 == 0:
-                # 索引表项数 = 首记录偏移 / 4（首个 u32 = 索引区末尾 =
-                # 记录区起点；原探测法会把记录区内小值误吞为索引）。
-                # 保留每个索引的位置；非法项显式返回 unresolved，而不让后续
-                # 合法记录静默错位或把异常泄漏给原生渲染管线。
+            # ---- 青 2026-12-19 补：MapGIS 6.7 系统库 subgraph.LIB 的索引格式 ----
+            # 实测 E:\mapgis67 下 16 个库：首 u32 = 索引项数 N（不是字节数），
+            # 紧接着的 N 个 u32 就是 offsets[0..N-1]；offsets[0]==N 是空号，
+            # 子图号 n(1..N-1) -> offsets[n]。旧代码把首 u32 当字节数
+            # （项数 = first/4），只取 N/4 项 -> 报 first indexed record is invalid。
+            count_mode = False
+            if 2 <= first <= len(self.data) // 4:
+                N = int(first)
+                cand = np.frombuffer(self.data, dtype="<u4", count=N).tolist()
+                if (cand[0] == N
+                        and all(cand[i] < cand[i + 1] for i in range(N - 1))
+                        and cand[-1] < len(self.data)
+                        and (4 * N == len(self.data) or self._u32(4 * N) == 0)):
+                    count_mode = True
+                    for index, offset in enumerate(cand):
+                        if index == 0 or offset >= len(self.data):
+                            # 0 号是空号（它的值就是 N），标 -1 -> decode(0) 返回 None
+                            self.invalid_offsets.append((index, int(offset)))
+                            self.offsets.append(-1)
+                        else:
+                            self.offsets.append(int(offset))
+            if not count_mode and 4 <= first <= len(self.data) and first % 4 == 0:
+                # 原逻辑（旧格式假定）：索引表项数 = 首记录偏移 / 4
                 raw_offsets = np.frombuffer(
                     self.data, dtype="<u4", count=first // 4
                 ).tolist()
@@ -207,7 +225,9 @@ class SubgraphLib:
                     else:
                         self.offsets.append(int(offset))
         first_valid = next((offset for offset in self.offsets if offset >= 0), None)
-        if first_valid is not None:
+        if first_valid is not None and not count_mode:
+            # count_mode（青 2026-12-19）：索引结构已逐项查过（递减/越界/尾部0），
+            # 不再套旧的首记录校验（Slib\Subgraph.lib 的 n=1529 是奇数，旧门会误杀）
             first_type, first_n = self._u16(first_valid), self._u16(first_valid + 2)
             if not (first_type == 19644 and first_n == 20):
                 if not (0 < first_type <= 255 and first_n >= 2 and first_n % 2 == 0):
