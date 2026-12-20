@@ -2121,6 +2121,7 @@ class Writer:
                 3: boxes,
                 4: flags,
             }
+            secs[0], secs[1] = _restore_point_text_from_source(self._gdf, secs[0], secs[1])
             passthrough = self._simple_passthrough(
                 ["0", "1", "3", "4"], factor, kind="point"
             )
@@ -2302,10 +2303,13 @@ class Writer:
             if kind == "polygon":
                 raw = bytes(sections["8"])
                 source = _read_polygon_params(_io.BytesIO(raw), 0, len(raw))
+            elif kind == "point":
+                raw = bytes(sections["0"])
+                source = _read_point_params(_io.BytesIO(raw), 0, len(raw),
+                                            bytes(sections["1"]) if "1" in sections else None)
             else:
                 raw = bytes(sections["0"])
-                reader = _read_point_params if kind == "point" else _read_line_params
-                source = reader(_io.BytesIO(raw), 0, len(raw))
+                source = _read_line_params(_io.BytesIO(raw), 0, len(raw))
             if len(source) != len(self._params):
                 return False
             for column in self._params.columns:
@@ -2577,3 +2581,42 @@ def write(geodataframe: gpd.GeoDataFrame, filepath: Any, **kwargs: Any) -> Write
     writer = Writer(geodataframe, **kwargs)
     writer.to_file(filepath)
     return writer
+
+
+
+def _restore_point_text_from_source(gdf, points_bytes, pool):
+    """Keep the WT annotation text pool when annotation text was not edited.
+
+    Writer rebuilt point records with an empty section-1 text pool, and did not
+    fill record text length/offset (+1..4) or vertical arrangement (+54).
+    When gdf still carries Reader's raw sections and annotation_text equals
+    the decode of those sections, reuse the original pool and copy those
+    fields into the rebuilt records.  Geometry may have changed; only text
+    identity is required here.
+    """
+    if len(pool) > 2:
+        return points_bytes, pool
+    attrs = getattr(gdf, "attrs", {}) or {}
+    secs = ((attrs.get("mapgis_section_passthrough") or {}).get("sections") or {})
+    src0 = secs.get("0"); src1 = secs.get("1")
+    if not src0 or not src1 or len(src1) <= 2 or len(src0) < 93 * (len(gdf) + 1):
+        return points_bytes, pool
+    try:
+        import io
+        from .reader import _read_point_params
+        src_df = _read_point_params(io.BytesIO(bytes(src0)), 0, len(src0), bytes(src1))
+        if len(src_df) != len(gdf) or "annotation_text" not in gdf.columns:
+            return points_bytes, pool
+        orig = src_df["annotation_text"].fillna("").astype(str).tolist()
+        ours = gdf["annotation_text"].fillna("").astype(str).tolist()
+        if orig != ours:
+            return points_bytes, pool
+        out = bytearray(points_bytes)
+        for i in range(len(gdf)):
+            if int(src_df["point_type"].iloc[i]) == 0 and int(gdf["point_type"].iloc[i]) == 0:
+                base = (i + 1) * 93
+                out[base + 1:base + 5] = src0[base + 1:base + 5]
+                out[base + 54] = src0[base + 54]
+        return bytes(out), bytes(src1)
+    except Exception:
+        return points_bytes, pool
